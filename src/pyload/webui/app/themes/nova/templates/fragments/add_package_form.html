@@ -1,0 +1,36 @@
+<form id="add-package-form" class="dialog-form"
+  hx-post="{{ url_for('fragments.add_package') }}"
+  hx-encoding="multipart/form-data"
+  hx-target="this"
+  hx-swap="outerHTML"
+  hx-disabled-elt="find button[type='submit']">
+  <h2>{{ _('Add Package') }}</h2>
+  <p class="hint">{{ _('Paste your links or upload a container.') }}</p>
+
+  {% for error in errors %}
+  <p class="notice notice-error" role="alert">{{ error }}</p>
+  {% endfor %}
+
+  <label for="add-package-name">{{ _('Name') }}</label>
+  <input type="text" id="add-package-name" name="name" value="{{ values.get('name', '') }}" autocomplete="off">
+
+  <label for="add-package-links">{{ _('Links') }}</label>
+  <textarea id="add-package-links" name="links" rows="6" wrap="off" spellcheck="false">{{ values.get('links', '') }}</textarea>
+
+  <label for="add-package-password">{{ _('Password') }}</label>
+  <input type="text" id="add-package-password" name="password" value="{{ values.get('password', '') }}" autocomplete="off">
+
+  <label for="add-package-container">{{ _('Upload a container') }}</label>
+  <input type="file" id="add-package-container" name="container">
+
+  <fieldset class="choice">
+    <legend>{{ _('Destination') }}</legend>
+    <label><input type="radio" name="destination" value="queue" {% if values.get('destination') != 'collector' %}checked{% endif %}> {{ _('Queue') }}</label>
+    <label><input type="radio" name="destination" value="collector" {% if values.get('destination') == 'collector' %}checked{% endif %}> {{ _('Packages') }}</label>
+  </fieldset>
+
+  <div class="dialog-actions">
+    <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
+    <button type="submit" class="button button-primary">{{ _('Add Package') }}</button>
+  </div>
+</form>

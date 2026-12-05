@@ -1,5 +1,6 @@
 import flask
 from flask_wtf.csrf import CSRFError
+from werkzeug.exceptions import HTTPException
 
 from .helpers import render_template
 
@@ -10,6 +11,9 @@ def handle_404_error(exc):
     return render_template('error.html', messages=messages), 404
 
 def handle_exception_error(exc):
+    if isinstance(exc, HTTPException):
+        return exc
+
     flask.current_app.logger.debug(exc, exc_info=True)
     return render_template("error.html", messages=["Error: exception occurred while processing the request"]), 500
 

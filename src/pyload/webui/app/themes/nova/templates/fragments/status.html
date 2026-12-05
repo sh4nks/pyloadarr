@@ -1,7 +1,24 @@
 <section id="status" class="status" aria-label="{{ _('Server status') }}"
   hx-get="{{ url_for('fragments.status') }}"
   hx-trigger="every 2s [document.visibilityState === 'visible']"
-  hx-swap="outerHTML">
+  hx-target="this"
+  hx-swap="morph:outerHTML">
+
+  {% macro toggle(id, action, enabled, label) -%}
+  {% if perms.STATUS %}
+  <button type="button" id="{{ id }}" class="status-item status-toggle" aria-pressed="{{ 'true' if enabled else 'false' }}"
+    hx-post="{{ url_for('fragments.server_action', action=action) }}">
+    <span class="dot {% if enabled %}dot-on{% else %}dot-off{% endif %}"></span>
+    {{ label }}
+  </button>
+  {% else %}
+  <span class="status-item">
+    <span class="dot {% if enabled %}dot-on{% else %}dot-off{% endif %}"></span>
+    {{ label }}
+  </span>
+  {% endif %}
+  {%- endmacro %}
+
   <span class="status-item">
     <span class="dot {% if status.download %}dot-on{% else %}dot-off{% endif %}"></span>
     {% if status.download %}{{ _('Running') }}{% else %}{{ _('Paused') }}{% endif %}
@@ -16,15 +33,26 @@
     <b title="{{ _('Queued') }}">{{ status.queue }}</b> /
     <b title="{{ _('Total') }}">{{ status.total }}</b>
   </span>
-  <span class="status-item">
-    <span class="dot {% if status.reconnect %}dot-on{% else %}dot-off{% endif %}"></span>
-    {{ _('Reconnect') }}
-  </span>
-  <span class="status-item">
-    <span class="dot {% if status.proxy %}dot-on{% else %}dot-off{% endif %}"></span>
-    {{ _('Proxy') }}
-  </span>
+  {{ toggle('toggle-reconnect', 'toggle-reconnect', status.reconnect, _('Reconnect')) }}
+  {{ toggle('toggle-proxy', 'toggle-proxy', status.proxy, _('Proxy')) }}
   {% if status.captcha %}
   <span class="status-item status-attention">{{ _('Captcha waiting') }}</span>
   {% endif %}
+
+  <span class="status-actions">
+    {% if perms.STATUS %}
+    {% if status.pause %}
+    <button type="button" id="server-resume" class="button button-small button-primary"
+      hx-post="{{ url_for('fragments.server_action', action='resume') }}">{{ _('Resume Queue') }}</button>
+    {% else %}
+    <button type="button" id="server-pause" class="button button-small"
+      hx-post="{{ url_for('fragments.server_action', action='pause') }}">{{ _('Pause Queue') }}</button>
+    {% endif %}
+    {% endif %}
+    {% if perms.MODIFY %}
+    <button type="button" id="server-stop" class="button button-small button-danger"
+      hx-post="{{ url_for('fragments.server_action', action='stop') }}"
+      hx-confirm="{{ _('Abort all running downloads?') }}">{{ _('Abort Downloads') }}</button>
+    {% endif %}
+  </span>
 </section>

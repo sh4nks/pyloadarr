@@ -1,12 +1,18 @@
 <section id="downloads" class="downloads"
   hx-get="{{ url_for('fragments.downloads') }}"
   hx-trigger="every 2s [document.visibilityState === 'visible']"
-  hx-swap="outerHTML">
+  hx-target="this"
+  hx-swap="morph:outerHTML">
   {% for download in downloads %}
   <article class="download">
     <header class="download-header">
       <h2 class="download-name">{{ download.name }}</h2>
       <span class="badge">{{ download.statusmsg }}</span>
+      {% if perms.MODIFY %}
+      <button type="button" id="abort-download-{{ download.fid }}" class="button button-small button-danger"
+        hx-post="{{ url_for('fragments.abort_download', file_id=download.fid) }}"
+        hx-confirm="{{ _('Abort this download?') }}">{{ _('Abort') }}</button>
+      {% endif %}
     </header>
     <progress class="download-progress" max="100" value="{{ download.percent }}">{{ download.percent }}%</progress>
     <dl class="download-facts">

@@ -6,7 +6,15 @@ function dismissLater(toast) {
   setTimeout(() => toast.remove(), TOAST_LIFETIME_MS);
 }
 
+function isShowing(message) {
+  return [...toasts.children].some((toast) => toast.textContent === message);
+}
+
 function showToast(message, level = "info") {
+  if (isShowing(message)) {
+    return;
+  }
+
   const toast = document.createElement("div");
   toast.className = `toast toast-${level}`;
   toast.textContent = message;
@@ -27,4 +35,21 @@ document.body.addEventListener("htmx:responseError", (event) => {
 
 document.body.addEventListener("htmx:sendError", () => {
   showToast(toasts.dataset.offlineMessage, "error");
+});
+
+document.body.addEventListener("click", (event) => {
+  const opener = event.target.closest("[data-open-dialog]");
+  if (opener) {
+    document.getElementById(opener.dataset.openDialog).showModal();
+    return;
+  }
+
+  const closer = event.target.closest("[data-close-dialog]");
+  if (closer) {
+    closer.closest("dialog").close();
+  }
+});
+
+document.body.addEventListener("closeDialog", (event) => {
+  document.getElementById(event.detail.id).close();
 });
