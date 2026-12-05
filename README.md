@@ -29,7 +29,7 @@ pyLoad is a lightweight, pure-Python download manager with a modern web UI and r
 
 ## Introduction
 
-- Cross-platform: works on Linux, macOS, and Windows (Python 3.9+)
+- Cross-platform: works on Linux, macOS, and Windows (Python 3.12+)
 - Web interface: manage downloads from your browser
 - Plugin-driven: hundreds of hosters, decrypters, and addons (notifications, schedulers, extractors, etc.)
 
@@ -131,24 +131,19 @@ To install them you have to append a specific tag name to the installation comma
 #### Available tags
 
 -   `plugins`: includes packages used by several plugins.
--   `build`: includes packages used to [build translations](#build-translations).
--   `all`: includes both plugins and build packages.
+-   `all`: alias for `plugins`.
 
 You can use a tag in this way:
 
     pip install pyload-ng[plugins]
 
-Or group more together:
-
-    pip install pyload-ng[plugins][build]
-
 ### Build Translations
 
-Use the command `build_locale` to retrieve and build the latest locale files (translations):
+Use the script `bin/build_locale.sh` to build the locale files (translations):
 
-    python setup.py build_locale
+    uv run bin/build_locale.sh
 
-Invoke `build_locale` before building the package (eg. `bdist_wheel`).
+Run it before building the package with `uv build`.
 
 > **Note**:
 >
@@ -159,22 +154,18 @@ Invoke `build_locale` before building the package (eg. `bdist_wheel`).
 ### Set up your development environment
 
 * Clone the repository
-* Recommended: create a virtual environment for pyLoad
+* Install [uv](https://docs.astral.sh/uv/)
+* Create the virtual environment and install pyLoad with all dependencies
 ```
-python3 -m venv .venv
-source .venv/bin/activate
-```
-* Install pyLoad as editable install with main and test dependencies
-```
-pip install -e ".[test]"
+uv sync --all-extras
 ```
 * Run pyLoad in debug mode
 ```
-pyload -d
+uv run pyload -d
 ```
 * To run the tests locally
 ```
-pytest tests
+uv run pytest
 ```
 
 ### API specification
@@ -314,7 +305,7 @@ To show the version of your **default** Python interpreter, type the command:
 
 If the version is too old, try to upgrage Python, then you can retry to install pyLoad.
 
-Python releases below version 3.9 are not supported!
+Python releases below version 3.12 are not supported!
 
 ### Setuptools is too old
 
