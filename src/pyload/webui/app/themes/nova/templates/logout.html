@@ -1,0 +1,14 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Logout') }} - {{ super() }}{% endblock %}
+
+{% block head %}
+<meta http-equiv="refresh" content="5; url={{ url_for('app.login') }}">
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <p>{{ _('You were successfully logged out.') }}</p>
+  <p><a class="button" href="{{ url_for('app.login') }}">{{ _('Login') }}</a></p>
+</div>
+{% endblock %}

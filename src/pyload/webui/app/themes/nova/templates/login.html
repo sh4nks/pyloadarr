@@ -1,0 +1,24 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Login') }} - {{ super() }}{% endblock %}
+
+{% block content %}
+<form class="card login" action="" method="post" accept-charset="utf-8" id="login">
+  <input type="hidden" name="do" value="login">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <h1>{{ _('Login') }}</h1>
+
+  {% if errors %}
+  <p class="notice notice-error" role="alert">{{ _('Incorrect username/email or password.') }}</p>
+  {% endif %}
+
+  <label for="username">{{ _('Username') }}</label>
+  <input type="text" id="username" name="username" autocomplete="username" autofocus required>
+
+  <label for="password">{{ _('Password') }}</label>
+  <input type="password" id="password" name="password" autocomplete="current-password" required>
+
+  <button type="submit" name="submit" value="Login" class="button button-primary">{{ _('SIGN IN') }}</button>
+</form>
+{% endblock %}

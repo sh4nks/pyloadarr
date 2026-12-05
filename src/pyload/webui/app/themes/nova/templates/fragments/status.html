@@ -1,0 +1,30 @@
+<section id="status" class="status" aria-label="{{ _('Server status') }}"
+  hx-get="{{ url_for('fragments.status') }}"
+  hx-trigger="every 2s [document.visibilityState === 'visible']"
+  hx-swap="outerHTML">
+  <span class="status-item">
+    <span class="dot {% if status.download %}dot-on{% else %}dot-off{% endif %}"></span>
+    {% if status.download %}{{ _('Running') }}{% else %}{{ _('Paused') }}{% endif %}
+  </span>
+  <span class="status-item">
+    <span class="status-label">{{ _('Speed:') }}</span>
+    <b>{{ status.speed|formatsize }}/s</b>
+  </span>
+  <span class="status-item">
+    <span class="status-label">{{ _('Queue:') }}</span>
+    <b title="{{ _('Active') }}">{{ status.active }}</b> /
+    <b title="{{ _('Queued') }}">{{ status.queue }}</b> /
+    <b title="{{ _('Total') }}">{{ status.total }}</b>
+  </span>
+  <span class="status-item">
+    <span class="dot {% if status.reconnect %}dot-on{% else %}dot-off{% endif %}"></span>
+    {{ _('Reconnect') }}
+  </span>
+  <span class="status-item">
+    <span class="dot {% if status.proxy %}dot-on{% else %}dot-off{% endif %}"></span>
+    {{ _('Proxy') }}
+  </span>
+  {% if status.captcha %}
+  <span class="status-item status-attention">{{ _('Captcha waiting') }}</span>
+  {% endif %}
+</section>

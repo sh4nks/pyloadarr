@@ -1,0 +1,28 @@
+<section id="downloads" class="downloads"
+  hx-get="{{ url_for('fragments.downloads') }}"
+  hx-trigger="every 2s [document.visibilityState === 'visible']"
+  hx-swap="outerHTML">
+  {% for download in downloads %}
+  <article class="download">
+    <header class="download-header">
+      <h2 class="download-name">{{ download.name }}</h2>
+      <span class="badge">{{ download.statusmsg }}</span>
+    </header>
+    <progress class="download-progress" max="100" value="{{ download.percent }}">{{ download.percent }}%</progress>
+    <dl class="download-facts">
+      <div><dt>{{ _('Package') }}</dt><dd>{{ download.package_name }}</dd></div>
+      <div><dt>{{ _('Hoster') }}</dt><dd>{{ download.plugin }}</dd></div>
+      <div><dt>{{ _('Size') }}</dt><dd>{{ download.format_size }}</dd></div>
+      <div><dt>{{ _('Progress') }}</dt><dd>{{ download.percent }}%</dd></div>
+      {% if download.status == 5 %}
+      <div><dt>{{ _('Waiting') }}</dt><dd>{{ download.format_wait }}</dd></div>
+      {% else %}
+      <div><dt>{{ _('Speed') }}</dt><dd>{{ download.speed|formatsize }}/s</dd></div>
+      <div><dt>{{ _('Time left') }}</dt><dd>{{ download.format_eta }}</dd></div>
+      {% endif %}
+    </dl>
+  </article>
+  {% else %}
+  <p class="empty">{{ _('No active downloads') }}</p>
+  {% endfor %}
+</section>

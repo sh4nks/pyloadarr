@@ -164,9 +164,15 @@ def theme_template(filename):
     return flask.url_for("app.web", filename=filename)
 
 
-#: tries to render the template of the current theme otherwise fallback to builtin template
+FALLBACK_THEME_ID = "modern"
+
+
+#: pages the current theme does not provide are rendered completely by the fallback theme
 def render_template(template, **context):
     themeid = current_theme_id()
+    theme_template_name = flask_themes2.get_theme_template_name(themeid, template)
+    if not flask_themes2.template_exists(theme_template_name):
+        themeid = FALLBACK_THEME_ID
     return flask_themes2.render_theme_template(themeid, template, **context)
 
 

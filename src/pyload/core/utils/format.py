@@ -38,7 +38,10 @@ def size(value):
     """
     formats size of bytes
     """
-    return bitmath.Byte(value).best_prefix().format("{value:.2f} {unit}")
+    size = bitmath.Byte(value)
+    if abs(value) >= 1:
+        size = size.best_prefix()
+    return size.format("{value:.2f} {unit}")
 
 
 def speed(obj):
