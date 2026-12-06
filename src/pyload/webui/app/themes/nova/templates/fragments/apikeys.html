@@ -1,0 +1,74 @@
+<div id="apikeys" class="apikeys" hx-target="this" hx-swap="outerHTML">
+  <h2>{{ _('API Keys') }}</h2>
+  <p class="hint">{{ user.name }}</p>
+
+  {% if new_key %}
+  <div class="notice" role="alert">
+    <p><strong>{{ _('API Key generated successfully') }}</strong></p>
+    <p>{{ _('Please save this key in a secure location,') }} {{ _("You won't be able to see it again!") }}</p>
+    <div class="input-with-button">
+      <input type="text" id="new-apikey" class="monospace" value="{{ new_key }}" readonly aria-label="{{ _('API Keys') }}">
+      <button type="button" class="button" data-copy-from="new-apikey" data-copied-message="{{ _('Copied!') }}">{{ _('Copy') }}</button>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if keys %}
+  <div class="table-scroll">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>{{ _('Name') }}</th>
+          <th>{{ _('Created') }}</th>
+          <th>{{ _('Expires') }}</th>
+          <th>{{ _('Last Used') }}</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for key in keys %}
+        <tr>
+          <td>{{ key.name }}</td>
+          <td>{{ key.created }}</td>
+          <td>{{ key.expires }}</td>
+          <td>{{ key.last_used }}</td>
+          <td>
+            <button type="button" id="apikey-delete-{{ key.id }}" class="button button-small button-danger"
+              hx-post="{{ url_for('settings_fragments.delete_apikey', user_id=user.id, key_id=key.id) }}"
+              hx-confirm="{{ _('Are you sure you want to delete this API key?') }}">{{ _('Delete') }}</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="hint">{{ _('No API keys yet') }}</p>
+  {% endif %}
+
+  <form id="apikey-form" class="dialog-form" autocomplete="off"
+    hx-post="{{ url_for('settings_fragments.generate_apikey', user_id=user.id) }}"
+    hx-disabled-elt="find button[type='submit']">
+    <h3>{{ _('Generate API key for this user.') }}</h3>
+
+    {% for error in errors %}
+    <p class="notice notice-error" role="alert">{{ error }}</p>
+    {% endfor %}
+
+    <label for="apikey-name">{{ _('API key name') }}</label>
+    <input type="text" id="apikey-name" name="name" value="{{ values.get('name', '') }}">
+
+    <label for="apikey-password">{{ _('Password') }}</label>
+    <input type="password" id="apikey-password" name="password" autocomplete="off">
+    <p class="hint">{{ _('The password for this user.') }}</p>
+
+    <label for="apikey-expires">{{ _('Expires') }}</label>
+    <input type="datetime-local" id="apikey-expires" name="expires" data-epoch-milliseconds>
+    <p class="hint">{{ _('API key expiration (leave empty for never).') }}</p>
+
+    <div class="dialog-actions">
+      <button type="button" class="button" data-close-dialog>{{ _('Close') }}</button>
+      <button type="submit" class="button button-primary">{{ _('Generate') }}</button>
+    </div>
+  </form>
+</div>

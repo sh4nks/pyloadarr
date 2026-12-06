@@ -29,6 +29,13 @@ SERVER_ACTIONS = {
     "stop": ("stop_all_downloads", "MODIFY"),
     "toggle-reconnect": ("toggle_reconnect", "STATUS"),
     "toggle-proxy": ("toggle_proxy", "STATUS"),
+    "restart": ("restart", "ADMIN"),
+    "quit": ("kill", "ADMIN"),
+}
+
+SERVER_ACTION_MESSAGES = {
+    "restart": _l("pyLoad is restarting..."),
+    "quit": _l("pyLoad was shut down, goodbye!"),
 }
 
 DESTINATIONS = {"queue": Destination.QUEUE, "collector": Destination.COLLECTOR}
@@ -100,7 +107,11 @@ def server_action(action):
         return "Forbidden", 403
 
     getattr(pyload_api(), method_name)()
-    return render_template("fragments/status.html")
+    body = render_template("fragments/status.html")
+    if action not in SERVER_ACTION_MESSAGES:
+        return body
+    message = str(SERVER_ACTION_MESSAGES[action])
+    return with_events(body, showToast={"message": message, "level": "info"})
 
 
 @bp.route("/fragments/downloads", endpoint="downloads")

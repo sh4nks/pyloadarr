@@ -1,0 +1,85 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Settings') }} - {{ super() }}{% endblock %}
+
+{% block content %}
+{% macro section_menu(category, sections, label) %}
+<nav class="section-menu" aria-label="{{ label }}" data-menu>
+  {% for section, description in sections %}
+  <button type="button" class="section-menu-item" data-menu-item="{{ section }} {{ description }}"
+    {% if loop.first and category == 'core' %}aria-current="true"{% endif %}
+    hx-get="{{ url_for('settings_fragments.config_section', category=category, section=section) }}"
+    hx-target="#config-pane" hx-swap="innerHTML">{{ _(description) if category == 'core' else section }}</button>
+  {% endfor %}
+</nav>
+{% endmacro %}
+
+{% set tabs = [('general', _('General'), perms.SETTINGS), ('plugins', _('Plugins'), perms.SETTINGS), ('accounts', _('Accounts'), perms.ACCOUNTS), ('users', _('Users'), user.is_admin)] %}
+{% set allowed_tabs = tabs|selectattr(2)|map(attribute=0)|list %}
+{% set tab = request.args.get('tab') if request.args.get('tab') in allowed_tabs else allowed_tabs|first %}
+
+<div class="page-header">
+  <h1>{{ _('Settings') }}</h1>
+  {% if user.is_admin %}
+  <span class="page-actions">
+    <button type="button" id="restart-pyload" class="button button-small"
+      hx-post="{{ url_for('fragments.server_action', action='restart') }}" hx-swap="none"
+      hx-confirm="{{ _('Are you sure you want to restart pyLoad?') }}">{{ _('Restart pyLoad') }}</button>
+    <button type="button" id="quit-pyload" class="button button-small button-danger"
+      hx-post="{{ url_for('fragments.server_action', action='quit') }}" hx-swap="none"
+      hx-confirm="{{ _('Are you really sure you want to quit pyLoad?') }}">{{ _('Quit pyLoad') }}</button>
+  </span>
+  {% endif %}
+</div>
+
+<nav class="tabs" aria-label="{{ _('Settings') }}">
+  {% for id, label, allowed in tabs if allowed %}
+  <a href="{{ url_for('app.settings', tab=id) }}" {% if id == tab %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+{% if tab == 'general' %}
+<div class="settings-columns">
+  {{ section_menu('core', conf.general, _('General')) }}
+  <div id="config-pane" class="card"
+    hx-get="{{ url_for('settings_fragments.config_section', category='core', section=conf.general[0][0]) }}"
+    hx-trigger="load"></div>
+</div>
+
+{% elif tab == 'plugins' %}
+<div class="settings-columns">
+  <div class="section-search">
+    <input type="search" id="plugin-search" placeholder="{{ _('Name of plugin') }}" aria-label="{{ _('Name of plugin') }}"
+      autocomplete="off" autofocus data-menu-filter="#plugin-menu">
+    <div id="plugin-menu">
+      {{ section_menu('plugin', conf.plugin, _('Plugins')) }}
+      <p class="hint" data-menu-empty hidden>{{ _('No results found') }}</p>
+    </div>
+  </div>
+  <div id="config-pane" class="card">
+    <p class="hint">{{ _('Choose a section from the menu') }}</p>
+  </div>
+</div>
+
+{% elif tab == 'accounts' %}
+<section id="accounts"
+  hx-get="{{ url_for('settings_fragments.accounts') }}"
+  hx-trigger="load, accountsChanged from:body"
+  hx-target="this" hx-swap="innerHTML"></section>
+
+{% elif tab == 'users' %}
+<p class="notice">{{ _('To reset default admin login run:') }} <code>pyload -r</code></p>
+<section id="users"
+  hx-get="{{ url_for('settings_fragments.users') }}"
+  hx-trigger="load, usersChanged from:body"
+  hx-target="this" hx-swap="innerHTML"></section>
+{% endif %}
+
+<dialog id="settings-dialog" class="dialog" data-empty-on-close></dialog>
+<dialog id="path-chooser" class="dialog" data-empty-on-close
+  data-browse-url="{{ url_for('settings_fragments.paths') }}"></dialog>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ theme_static('js/settings.js') }}"></script>
+{% endblock %}

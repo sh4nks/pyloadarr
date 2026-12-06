@@ -1,0 +1,64 @@
+<form id="accounts-form" autocomplete="off"
+  hx-post="{{ url_for('settings_fragments.update_accounts') }}"
+  hx-target="#accounts" hx-swap="innerHTML"
+  hx-disabled-elt="find button[type='submit']">
+  <div class="toolbar">
+    <button type="button" id="account-add" class="button button-small button-primary"
+      hx-get="{{ url_for('settings_fragments.new_account') }}"
+      hx-target="#settings-dialog">{{ _('Add Account') }}</button>
+    <button type="button" id="accounts-refresh" class="button button-small"
+      hx-get="{{ url_for('settings_fragments.accounts', refresh=1) }}">{{ _('Reload account info') }}</button>
+  </div>
+
+  {% if accounts %}
+  <div class="table-scroll">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>{{ _('Plugin') }}</th>
+          <th>{{ _('Name') }}</th>
+          <th>{{ _('Status') }}</th>
+          <th>{{ _('Valid until') }}</th>
+          <th>{{ _('Traffic left') }}</th>
+          <th>{{ _('New password') }}</th>
+          <th>{{ _('Time') }}</th>
+          <th>{{ _('Max Parallel') }}</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for account in accounts %}
+        <tr>
+          <td>
+            {{ account.type }}
+            <input type="hidden" name="type" value="{{ account.type }}">
+            <input type="hidden" name="login" value="{{ account.login }}">
+          </td>
+          <td>{{ account.login }}</td>
+          <td>
+            <span class="badge {{ 'badge-ok' if account.valid else 'badge-danger' }}">{{ _('valid') if account.valid else _('not valid') }}</span>
+            {% if account.premium %}<span class="badge badge-active">{{ _('Premium') }}</span>{% endif %}
+          </td>
+          <td>{{ account.valid_until }}</td>
+          <td>{{ account.traffic_left }}</td>
+          <td><input type="password" name="password" size="12" autocomplete="new-password" aria-label="{{ _('New password') }}: {{ account.login }}"></td>
+          <td><input type="text" name="time" size="11" value="{{ account.time }}" placeholder="0:00-0:00" aria-label="{{ _('Time') }}: {{ account.login }}"></td>
+          <td><input type="text" name="limit_dl" size="3" inputmode="numeric" value="{{ account.limit_dl }}" aria-label="{{ _('Max Parallel') }}: {{ account.login }}"></td>
+          <td>
+            <button type="button" class="button button-small button-danger"
+              hx-post="{{ url_for('settings_fragments.delete_account') }}"
+              hx-vals='{{ {"delete_type": account.type, "delete_login": account.login}|tojson }}'
+              hx-confirm="{{ _('Delete this account?') }}">{{ _('Delete') }}</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="dialog-actions">
+    <button type="submit" class="button button-primary">{{ _('Save') }}</button>
+  </div>
+  {% else %}
+  <p class="empty">{{ _('No accounts yet') }}</p>
+  {% endif %}
+</form>

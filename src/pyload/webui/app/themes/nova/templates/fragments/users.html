@@ -1,0 +1,43 @@
+<div class="toolbar">
+  <button type="button" id="user-add" class="button button-small button-primary"
+    hx-get="{{ url_for('settings_fragments.new_user') }}"
+    hx-target="#settings-dialog">{{ _('Add User') }}</button>
+</div>
+
+<div class="user-list">
+  {% for listed_user in users %}
+  <form id="user-{{ listed_user.id }}" class="card user-card"
+    hx-post="{{ url_for('settings_fragments.set_user_permissions', user_id=listed_user.id) }}"
+    hx-target="#users" hx-swap="innerHTML">
+    <h2>{{ listed_user.name }}</h2>
+
+    <label class="check-field">
+      <input type="checkbox" name="admin" {% if listed_user.is_admin %}checked{% endif %} {% if listed_user.is_current %}disabled{% endif %}>
+      {{ _('Admin') }}
+    </label>
+    <p class="hint">{{ _('Admin user have always all permissions!') }}</p>
+
+    <fieldset class="choice choice-wrap">
+      <legend>{{ _('Permissions') }}</legend>
+      {% for perm in permlist %}
+      <label><input type="checkbox" name="perms" value="{{ perm }}" {% if listed_user.perms[perm] %}checked{% endif %}> {{ perm }}</label>
+      {% endfor %}
+    </fieldset>
+
+    <div class="package-actions">
+      <button type="submit" class="button button-small button-primary">{{ _('Save') }}</button>
+      <button type="button" id="user-password-{{ listed_user.id }}" class="button button-small"
+        hx-get="{{ url_for('settings_fragments.change_password', user_id=listed_user.id) }}"
+        hx-target="#settings-dialog">{{ _('Change Password') }}</button>
+      <button type="button" id="user-apikeys-{{ listed_user.id }}" class="button button-small"
+        hx-get="{{ url_for('settings_fragments.apikeys', user_id=listed_user.id) }}"
+        hx-target="#settings-dialog">{{ _('Manage API Keys') }}</button>
+      {% if not listed_user.is_current %}
+      <button type="button" id="user-delete-{{ listed_user.id }}" class="button button-small button-danger"
+        hx-post="{{ url_for('settings_fragments.delete_user', user_id=listed_user.id) }}"
+        hx-confirm="{{ _('Are you sure you want to delete the user {}?').format(listed_user.name) }}">{{ _('Delete User') }}</button>
+      {% endif %}
+    </div>
+  </form>
+  {% endfor %}
+</div>

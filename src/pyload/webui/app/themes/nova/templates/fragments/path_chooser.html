@@ -1,0 +1,30 @@
+<div class="path-chooser" hx-target="#path-chooser" hx-swap="innerHTML">
+  <h2>{{ _('Select Folder') if kind == 'folder' else _('Select File') }}</h2>
+  <p class="path-current">{{ directory }}</p>
+
+  <ul class="path-list">
+    {% if parent %}
+    <li>
+      <button type="button" class="path-entry path-directory"
+        hx-get="{{ url_for('settings_fragments.paths', kind=kind, path=parent) }}">..</button>
+    </li>
+    {% endif %}
+    {% for entry in entries %}
+    <li>
+      {% if entry.is_directory %}
+      <button type="button" class="path-entry path-directory"
+        hx-get="{{ url_for('settings_fragments.paths', kind=kind, path=entry.path) }}">{{ entry.name }}</button>
+      {% else %}
+      <button type="button" class="path-entry" data-choose-path="{{ entry.path }}">{{ entry.name }}</button>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+
+  <div class="dialog-actions">
+    <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
+    {% if kind == 'folder' %}
+    <button type="button" class="button button-primary" data-choose-path="{{ directory }}" autofocus>{{ _('Select this folder') }}</button>
+    {% endif %}
+  </div>
+</div>

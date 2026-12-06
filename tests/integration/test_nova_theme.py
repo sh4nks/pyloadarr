@@ -7,31 +7,6 @@ import pytest
 
 USERNAME = "pyload"
 PASSWORD = "pyload"
-LIST_PERMISSION = 16
-USER_ROLE = 1
-
-
-@pytest.fixture
-def nova_theme(pyload_core):
-    original_theme = pyload_core.config.get("webui", "theme")
-    pyload_core.config.set("webui", "theme", "nova")
-    yield
-    pyload_core.config.set("webui", "theme", original_theme)
-
-
-@pytest.fixture
-def anonymous_client(app):
-    app.config.update({"WTF_CSRF_ENABLED": False})
-    return app.test_client()
-
-
-@pytest.fixture(scope="module")
-def user_client(app):
-    app.config.update({"WTF_CSRF_ENABLED": False})
-    client = app.test_client()
-    response = client.post("/login", data={"username": USERNAME, "password": PASSWORD})
-    assert response.status_code == 302
-    return client
 
 
 def test_login_page_uses_nova_assets(nova_theme, anonymous_client):
@@ -89,7 +64,7 @@ def test_dashboard_renders_layout_and_polling_fragments(nova_theme, user_client)
 
 
 def test_page_missing_in_nova_is_rendered_by_fallback_theme(nova_theme, user_client):
-    response = user_client.get("/settings")
+    response = user_client.get("/logs")
     html = response.get_data(as_text=True)
 
     assert response.status_code == 200
@@ -288,20 +263,6 @@ def test_actions_send_anonymous_users_to_login(nova_theme, anonymous_client, pat
 
     assert response.status_code == 401
     assert response.headers["HX-Redirect"] == "/login"
-
-
-@pytest.fixture
-def list_only_client(app, pyload_core):
-    username = "nova_list_only"
-    password = "nova_list_only_password"
-    with app.app_context():
-        pyload_core.api.add_user(username, password)
-        pyload_core.api.set_user_permission(username, LIST_PERMISSION, USER_ROLE)
-    client = app.test_client()
-    client.post("/login", data={"username": username, "password": password})
-    yield client
-    with app.app_context():
-        pyload_core.api.remove_user(username)
 
 
 def test_actions_require_their_permission(nova_theme, list_only_client):

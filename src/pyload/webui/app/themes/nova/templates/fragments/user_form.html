@@ -1,0 +1,37 @@
+<form id="user-form" class="dialog-form" autocomplete="off"
+  hx-post="{{ url_for('settings_fragments.add_user') }}"
+  hx-target="this"
+  hx-swap="outerHTML"
+  hx-disabled-elt="find button[type='submit']">
+  <h2>{{ _('Create new pyLoad login') }}</h2>
+
+  {% for error in errors %}
+  <p class="notice notice-error" role="alert">{{ error }}</p>
+  {% endfor %}
+
+  <label for="user-name">{{ _('Login') }}</label>
+  <input type="text" id="user-name" name="name" value="{{ values.get('name', '') }}" autofocus>
+
+  <label for="user-password">{{ _('Password') }}</label>
+  <input type="password" id="user-password" name="password" autocomplete="new-password">
+
+  <label for="user-password-repeat">{{ _('Password (repeat)') }}</label>
+  <input type="password" id="user-password-repeat" name="password_repeat" autocomplete="new-password">
+
+  <label class="check-field">
+    <input type="checkbox" name="admin" {% if 'admin' in values %}checked{% endif %}>
+    {{ _('Admin') }}
+  </label>
+
+  <fieldset class="choice choice-wrap">
+    <legend>{{ _('Permissions') }}</legend>
+    {% for perm in permlist %}
+    <label><input type="checkbox" name="perms" value="{{ perm }}" {% if perm in granted %}checked{% endif %}> {{ perm }}</label>
+    {% endfor %}
+  </fieldset>
+
+  <div class="dialog-actions">
+    <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
+    <button type="submit" class="button button-primary">{{ _('Add') }}</button>
+  </div>
+</form>

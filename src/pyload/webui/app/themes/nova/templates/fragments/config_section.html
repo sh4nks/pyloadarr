@@ -1,0 +1,54 @@
+<form id="config-form" class="config-form" autocomplete="off"
+  hx-post="{{ url_for('settings_fragments.save_config_section', category=category, section=section) }}"
+  hx-target="this"
+  hx-swap="outerHTML"
+  hx-disabled-elt="find button[type='submit']">
+  <h2>{{ _(description) if category == 'core' else section }}</h2>
+  {% if outline %}<p class="hint">{{ outline }}</p>{% endif %}
+
+  {% if rejected %}
+  <div class="notice notice-error" role="alert">
+    <p>{{ _('These values were not accepted and stay unchanged:') }}
+      {% for name in rejected %}{{ _(options[name].desc) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  </div>
+  {% endif %}
+
+  {% for name, option in options.items() %}
+  {% set field_id = 'option-' ~ name %}
+  {% if option.type == 'bool' %}
+  <label class="check-field">
+    <input type="checkbox" id="{{ field_id }}" name="{{ name }}" {% if option.value %}checked{% endif %}>
+    {{ _(option.desc) }}
+  </label>
+
+  {% else %}
+  <label for="{{ field_id }}">{{ _(option.desc) }}</label>
+  {% if ';' in option.type %}
+  <select id="{{ field_id }}" name="{{ name }}">
+    {% for choice in option.type.split(';') %}
+    <option {% if option.value == choice %}selected{% endif %}>{{ choice }}</option>
+    {% endfor %}
+  </select>
+
+  {% elif option.type in ('folder', 'file') %}
+  <div class="input-with-button">
+    <input type="text" id="{{ field_id }}" name="{{ name }}" value="{{ option.value }}">
+    <button type="button" class="button" data-browse-for="{{ option.type }}" data-browse-input="{{ field_id }}">{{ _('Browse') }}</button>
+  </div>
+
+  {% elif option.type == 'password' %}
+  <input type="password" id="{{ field_id }}" name="{{ name }}" value="{{ option.value }}" autocomplete="new-password">
+
+  {% elif option.type in ('int', 'float') %}
+  <input type="number" id="{{ field_id }}" name="{{ name }}" value="{{ option.value }}" step="{{ '1' if option.type == 'int' else 'any' }}">
+
+  {% else %}
+  <input type="text" id="{{ field_id }}" name="{{ name }}" value="{{ option.value }}">
+  {% endif %}
+  {% endif %}
+  {% endfor %}
+
+  <div class="dialog-actions">
+    <button type="submit" class="button button-primary">{{ _('Save') }}</button>
+  </div>
+</form>

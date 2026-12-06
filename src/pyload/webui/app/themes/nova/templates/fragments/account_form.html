@@ -1,0 +1,30 @@
+<form id="account-form" class="dialog-form" autocomplete="off"
+  hx-post="{{ url_for('settings_fragments.add_account') }}"
+  hx-target="this"
+  hx-swap="outerHTML"
+  hx-disabled-elt="find button[type='submit']">
+  <h2>{{ _('Add Account') }}</h2>
+  <p class="hint">{{ _('Enter your account data to use premium features') }}</p>
+
+  {% for error in errors %}
+  <p class="notice notice-error" role="alert">{{ error }}</p>
+  {% endfor %}
+
+  <label for="account-type">{{ _('Type') }}</label>
+  <select id="account-type" name="type" autofocus>
+    {% for type in types %}
+    <option {% if values.get('type') == type %}selected{% endif %}>{{ type }}</option>
+    {% endfor %}
+  </select>
+
+  <label for="account-login">{{ _('Login') }}</label>
+  <input type="text" id="account-login" name="login" value="{{ values.get('login', '') }}">
+
+  <label for="account-password">{{ _('Password') }}</label>
+  <input type="password" id="account-password" name="password" autocomplete="new-password">
+
+  <div class="dialog-actions">
+    <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
+    <button type="submit" class="button button-primary">{{ _('Add') }}</button>
+  </div>
+</form>

@@ -231,3 +231,46 @@ def resilient_client(client, app, monkeypatch):
 def new_resilient_client(app, monkeypatch):
     """Factory fixture to create a new independent resilient client (e.g. for a separate user session)."""
     return lambda: RetryingTestClient(app.test_client(), monkeypatch, app)
+
+
+DEFAULT_USERNAME = "pyload"
+DEFAULT_PASSWORD = "pyload"
+LIST_PERMISSION = 16
+USER_ROLE = 1
+
+
+@pytest.fixture
+def nova_theme(pyload_core):
+    original_theme = pyload_core.config.get("webui", "theme")
+    pyload_core.config.set("webui", "theme", "nova")
+    yield
+    pyload_core.config.set("webui", "theme", original_theme)
+
+
+@pytest.fixture
+def anonymous_client(app):
+    app.config.update({"WTF_CSRF_ENABLED": False})
+    return app.test_client()
+
+
+@pytest.fixture(scope="module")
+def user_client(app):
+    app.config.update({"WTF_CSRF_ENABLED": False})
+    client = app.test_client()
+    response = client.post("/login", data={"username": DEFAULT_USERNAME, "password": DEFAULT_PASSWORD})
+    assert response.status_code == 302
+    return client
+
+
+@pytest.fixture
+def list_only_client(app, pyload_core):
+    username = "nova_list_only"
+    password = "nova_list_only_password"
+    with app.app_context():
+        pyload_core.api.add_user(username, password)
+        pyload_core.api.set_user_permission(username, LIST_PERMISSION, USER_ROLE)
+    client = app.test_client()
+    client.post("/login", data={"username": username, "password": password})
+    yield client
+    with app.app_context():
+        pyload_core.api.remove_user(username)
