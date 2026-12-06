@@ -7,7 +7,6 @@ import time
 import pytest
 
 USERNAME = "pyload"
-PASSWORD = "pyload"
 
 
 def test_certificates_are_verified_by_default(tmp_path):
@@ -265,10 +264,9 @@ def test_error_page(user_client):
     assert "Error 404" in html
 
 
-def test_logout_page(app):
-    app.config.update({"WTF_CSRF_ENABLED": False})
-    client = app.test_client()
-    client.post("/login", data={"username": USERNAME, "password": PASSWORD})
+def test_logout_page(signed_in_client):
+    client = signed_in_client
+    assert client.get("/fragments/status").status_code == 200
 
     response = client.get("/logout")
     html = response.get_data(as_text=True)

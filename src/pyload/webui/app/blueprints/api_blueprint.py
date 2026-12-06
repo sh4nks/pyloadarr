@@ -12,6 +12,7 @@ from pyload import APPID
 
 from ..api_docs.openapi_specification_generator import OpenAPISpecificationGenerator
 from ..helpers import apikey_auth, csrf_exempt, is_authenticated, rate_limit
+from ..login_throttle import TooManyFailedLogins, throttled_check_auth
 
 bp = flask.Blueprint("api", __name__)
 log = getLogger(APPID)
@@ -111,6 +112,10 @@ def _parse_parameter(param: str) -> Any:
             return literal_eval("\"" + param + "\"")
 
 
+def too_many_failed_logins(exc):
+    return "Too many failed logins", 429, {"Retry-After": str(exc.retry_after)}
+
+
 @bp.route("/api/openapi.json", methods=["GET"])
 def api_docs():
     """Return OpenAPI specification JSON"""
@@ -120,7 +125,10 @@ def api_docs():
     basic_auth = flask.request.authorization
 
     if basic_auth:
-        user_info = api.check_auth(basic_auth.username, basic_auth.password)
+        try:
+            user_info = throttled_check_auth(basic_auth.username, basic_auth.password)
+        except TooManyFailedLogins as exc:
+            return too_many_failed_logins(exc)
         if not user_info:
             return "Forbidden", 403
     elif not is_authenticated(s):
@@ -144,7 +152,10 @@ def swagger_ui():
     basic_auth = flask.request.authorization
 
     if basic_auth:
-        user_info = api.check_auth(basic_auth.username, basic_auth.password)
+        try:
+            user_info = throttled_check_auth(basic_auth.username, basic_auth.password)
+        except TooManyFailedLogins as exc:
+            return too_many_failed_logins(exc)
         if not user_info:
             return "Forbidden", 403
     elif not is_authenticated(s):

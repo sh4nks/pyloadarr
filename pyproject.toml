@@ -78,7 +78,7 @@ plugins = [
 all = ["pyloadarr[plugins]"]
 
 [project.scripts]
-pyload = "pyload.__main__:main"
+pyloadarr = "pyload.__main__:main"
 
 [project.urls]
 Upstream = "https://github.com/pyload/pyload"
@@ -88,6 +88,7 @@ dev = [
     "openapi-spec-validator",
     "pytest",
     "pytest-cov",
+    "pytest-playwright>=0.10.0",
     "ruff",
 ]
 
@@ -96,10 +97,11 @@ module-name = "pyload"
 source-include = ["bin/**", "babel_v3.cfg", "AUTHORS.md"]
 
 [tool.pytest.ini_options]
-addopts = ["--verbose", "--import-mode=importlib"]
+addopts = ["--verbose", "--import-mode=importlib", "--browser-channel=chrome"]
 testpaths = ["tests"]
 filterwarnings = [
     "ignore::DeprecationWarning:flask_session.filesystem.filesystem",
+    "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
 ]
 
 [tool.ruff]

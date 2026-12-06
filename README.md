@@ -31,14 +31,14 @@ pyLoadarr is installed from a checkout of this repository with
 
 To start it, use the command:
 
-    uv run pyload
+    uv run pyloadarr
 
-The Python package and the command keep upstream's name, `pyload`.
+The Python package keeps upstream's name, `pyload`; the command is `pyloadarr`.
 
 ## Usage
 
-    usage: pyload [-h] [-d] [-r] [--storagedir STORAGEDIR] [--userdir USERDIR]
-                  [--tempdir TEMPDIR] [--dry-run] [--daemon] [--version]
+    usage: pyloadarr [-h] [-d] [-r] [--storagedir STORAGEDIR] [--userdir USERDIR]
+                     [--tempdir TEMPDIR] [--dry-run] [--daemon] [--version]
 
     The free and open-source Download Manager written in pure Python
 
@@ -70,7 +70,13 @@ the web interface.
 -   Default username: `pyload`.
 -   Default password: `pyload`.
 
-**It's highly recommended to change the default access credentials on first start**.
+The default login opens nothing but a page that asks for a password of your own; the
+web interface is available once you have chosen one.
+
+After five failed sign-ins from one address within five minutes, further attempts from
+that address are refused until the oldest failure is five minutes old. Behind a reverse
+proxy, set `Trusted proxy hops` in the web interface settings, otherwise all visitors share
+the proxy's address.
 
 ### Extra Dependencies
 
@@ -85,9 +91,21 @@ Extra dependencies are non-essential packages that enable additional features.
 
 ## Docker
 
-Build the image from a checkout of this repository:
+The `Docker Image` workflow publishes the image to the GitHub Container Registry of the
+repository it runs in, as `ghcr.io/<OWNER>/<REPOSITORY>`, with these tags:
+
+-   `develop` and `main`: the newest build of that branch.
+-   a version such as `0.5.0b3`, and `latest`: a release, built from the git tag `v<version>`.
+
+To get it, type:
+
+    docker pull ghcr.io/<OWNER>/<REPOSITORY>:develop
+
+To build the image yourself from a checkout of this repository instead:
 
     docker build -t pyloadarr .
+
+The commands below use the name of the self-built image, `pyloadarr`.
 
 ### Create Container
 
@@ -99,7 +117,15 @@ Build the image from a checkout of this repository:
 >
 > Replace `<USERDIR>` with where you want that user data files (configurations) are stored.
 >
-> The container runs as user id 1000, so both locations have to be writable for that user.
+> The container runs as user id 1000. To run it as another user, add `--user <UID>:<GID>`.
+> Both locations have to be writable for the user the container runs as.
+
+### Health Check
+
+The image checks its own health by requesting `http://127.0.0.1:8000/robots.txt` inside
+the container. If you change the port, turn on HTTPS or set a path prefix in the web
+interface settings, that request fails and Docker reports the container as unhealthy; add
+`--no-healthcheck` when you create the container in that case.
 
 ### Start Container
 
@@ -144,12 +170,13 @@ uv sync --all-extras
 ```
 * Run it in debug mode
 ```
-uv run pyload -d
+uv run pyloadarr -d
 ```
 * To run the tests locally
 ```
 uv run pytest
 ```
+The tests of the web interface's scripts need Google Chrome to be installed.
 
 ### Build Translations
 
@@ -184,7 +211,7 @@ The API specification is parsed from the REST API implementation.
 The local `openapi.json` copy should not be edited manually.
 Instead, if changes have been made to the API, re-generate the specification file by running
 
-    uv run pyload --generate-api-spec
+    uv run pyloadarr --generate-api-spec
 
 which will update the `openapi.json` file in place.
 
@@ -192,8 +219,11 @@ which will update the `openapi.json` file in place.
 
 Normal users should **never** be granted the `SETTINGS` permission. The `SETTINGS` permission provides full control over all core and plugin configurations (including download locations, external scripts, proxies, and network settings) and must be reserved strictly for trusted administrators.
 
-[SECURITY](SECURITY.md) is upstream pyLoad's security policy; its contact address belongs
-to the pyLoad team.
+Please refer to [SECURITY](SECURITY.md) to read how to report a vulnerability.
+
+## Contribute to pyLoadarr
+
+Please refer to [CONTRIBUTING](CONTRIBUTING.md) to read the contribution guidelines.
 
 ## Licensing
 

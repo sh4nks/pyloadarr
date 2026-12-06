@@ -8,4 +8,4 @@ if [ ! -f "$config_file" ]; then
     cp /usr/local/share/pyload/pyload.cfg "$config_file"
 fi
 
-exec pyload --userdir /config --storagedir /downloads "$@"
+exec pyloadarr --userdir /config --storagedir /downloads "$@"

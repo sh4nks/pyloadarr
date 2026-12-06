@@ -6,6 +6,7 @@ from logging import getLogger
 from urllib.parse import unquote
 
 import flask
+from flask_babelplus import gettext as _
 
 from pyload import APPID, PKGDIR
 from pyload.core.utils import format, fs
@@ -21,6 +22,10 @@ from ..helpers import (
     set_session,
     static_file_url,
 )
+from ..login_throttle import TooManyFailedLogins, throttled_check_auth
+from .settings_fragments_blueprint import password_errors
+
+PASSWORD_SETUP_USER = "password_setup_user"
 
 _RE_LOGLINE = re.compile(r"\[([\d\-]+) ([\d:]+)\] +([A-Z]+) +(.+?) (.*)")
 
@@ -44,6 +49,11 @@ def manifest():
     return flask.Response(render_template("manifest.json"), mimetype="application/manifest+json")
 
 
+def is_default_login(user, password):
+    core = flask.current_app.config["PYLOAD_API"].pyload
+    return (user, password) == (core.DEFAULT_USERNAME, core.DEFAULT_PASSWORD)
+
+
 # TODO: Rewrite login route using flask-login
 @bp.route("/login", methods=["GET", "POST"], endpoint="login")
 def login():
@@ -54,15 +64,28 @@ def login():
     if flask.request.method == "POST":
         user = flask.request.form["username"]
         password = flask.request.form["password"]
-        user_info = api.check_auth(user, password)
-
         client_ip = get_client_ip()
-
         sanitized_user = user.replace("\n", "\\n").replace("\r", "\\r")
+
+        try:
+            user_info = throttled_check_auth(user, password)
+        except TooManyFailedLogins as exc:
+            response = flask.make_response(render_template("login.html", locked_out=True), 429)
+            response.headers["Retry-After"] = str(exc.retry_after)
+            return response
+
         if not user_info:
             log.error(f"Login failed for user '{sanitized_user}' using Web Client [CLIENT: {client_ip}]")
             return render_template("login.html", errors=True)
 
+        if is_default_login(user, password):
+            clear_session()
+            flask.session[PASSWORD_SETUP_USER] = user
+            flask.current_app.session_interface.regenerate(flask.session)
+            log.info(f"User '{sanitized_user}' has to replace the default password [CLIENT: {client_ip}]")
+            return flask.redirect(flask.url_for("app.set_password"))
+
+        flask.session.pop(PASSWORD_SETUP_USER, None)
         set_session(user_info)
         flask.current_app.session_interface.regenerate(flask.session)
         log.info(f"User '{sanitized_user}' successfully logged in using Web Client [CLIENT: {client_ip}]")
@@ -82,6 +105,35 @@ def login():
                 return flask.redirect(next_url)
 
     return render_template("login.html")
+
+
+@bp.route("/set-password", methods=["GET", "POST"], endpoint="set_password")
+def set_password():
+    api = flask.current_app.config["PYLOAD_API"]
+    user = flask.session.get(PASSWORD_SETUP_USER)
+    if not user:
+        return flask.redirect(flask.url_for("app.login"))
+
+    if flask.request.method == "GET":
+        return render_template("set_password.html")
+
+    default_password = api.pyload.DEFAULT_PASSWORD
+    new_password = flask.request.form.get("new_password", "")
+    errors = password_errors(new_password, flask.request.form.get("new_password_repeat", ""))
+    if not errors and new_password == default_password:
+        errors = [_("Choose a password other than the default one.")]
+    if errors:
+        return render_template("set_password.html", errors=errors)
+
+    clear_session()
+    if not api.change_password(user, default_password, new_password):
+        return flask.redirect(flask.url_for("app.login"))
+
+    set_session(api.check_auth(user, new_password))
+    flask.current_app.session_interface.regenerate(flask.session)
+    log.info(f"User '{user}' replaced the default password [CLIENT: {get_client_ip()}]")
+    flask.flash(_("Password successfully changed"))
+    return flask.redirect(flask.url_for("app.dashboard"))
 
 
 @bp.route("/logout", endpoint="logout")

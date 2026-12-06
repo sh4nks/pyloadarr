@@ -10,6 +10,9 @@ from typing import Any, Callable
 import pytest
 
 from pyload.core import Core
+from pyload.webui.app.helpers import set_session
+from pyload.webui.app.login_throttle import EXTENSION_KEY as LOGIN_THROTTLE
+from pyload.webui.app.login_throttle import FailedLoginThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -245,12 +248,35 @@ def anonymous_client(app):
     return app.test_client()
 
 
+@pytest.fixture(autouse=True)
+def no_failed_logins_from_earlier_tests(app):
+    app.extensions[LOGIN_THROTTLE] = FailedLoginThrottle()
+
+
+def open_default_user_session(app, client):
+    """
+    The default login only leads to the set-password page, and the suite relies on
+    the default password staying in place, so the session is written directly.
+    """
+    with app.app_context():
+        user_info = app.config["PYLOAD_API"].check_auth(DEFAULT_USERNAME, DEFAULT_PASSWORD)
+    with client.session_transaction() as session:
+        set_session(user_info, session)
+
+
 @pytest.fixture(scope="module")
 def user_client(app):
     app.config.update({"WTF_CSRF_ENABLED": False})
     client = app.test_client()
-    response = client.post("/login", data={"username": DEFAULT_USERNAME, "password": DEFAULT_PASSWORD})
-    assert response.status_code == 302
+    open_default_user_session(app, client)
+    return client
+
+
+@pytest.fixture
+def signed_in_client(app):
+    app.config.update({"WTF_CSRF_ENABLED": False})
+    client = app.test_client()
+    open_default_user_session(app, client)
     return client
 
 

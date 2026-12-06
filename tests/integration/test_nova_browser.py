@@ -1,0 +1,600 @@
+"""
+Tests of the theme's JavaScript, run in a real browser against a live server.
+
+They need Google Chrome; `--browser-channel=chrome` in `pyproject.toml` makes Playwright
+use the installed one instead of a download of its own.
+"""
+
+import base64
+import re
+import struct
+import threading
+import time
+import zlib
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from playwright.sync_api import expect
+from werkzeug.serving import make_server
+
+from pyload.core.datatypes.enums import Destination
+
+BROWSER_TIME_ZONE = "Pacific/Kiritimati"
+TOAST_LIFETIME_MS = 5000
+STATUS_POLL_MS = 2000
+ADMIN = {"username": "nova_browser", "password": "nova_browser_password"}
+
+ACTIVATE = "pyloadActivateInteractive"
+ACTIVATED = "pyloadActivatedInteractive"
+IFRAME_SIZE = "pyloadIframeSize"
+SUBMIT_RESPONSE = "pyloadSubmitResponse"
+
+CAPTCHA_FRAME_PATH = "/captcha-frame-stub"
+CAPTCHA_FRAME = f"""<!DOCTYPE html>
+<title>captcha frame</title>
+<script>
+  window.addEventListener("message", (event) => {{
+    const message = JSON.parse(event.data);
+    if (message.actionCode !== "{ACTIVATE}") {{
+      return;
+    }}
+    window.receivedParams = message.params;
+    const reply = (actionCode, params) =>
+      event.source.postMessage(JSON.stringify({{ actionCode, params }}), "*");
+    reply("{ACTIVATED}", {{}});
+    reply("{IFRAME_SIZE}", {{ rect: {{ left: 10, top: 20, right: 310, bottom: 120 }} }});
+  }});
+</script>
+"""
+
+
+@pytest.fixture(scope="session")
+def browser_context_args(browser_context_args):
+    return {**browser_context_args, "timezone_id": BROWSER_TIME_ZONE}
+
+
+@pytest.fixture(scope="module")
+def live_server(app):
+    csrf_was_enabled = app.config.get("WTF_CSRF_ENABLED", True)
+    app.config["WTF_CSRF_ENABLED"] = True
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    thread.join()
+    app.config["WTF_CSRF_ENABLED"] = csrf_was_enabled
+
+
+@pytest.fixture
+def admin(app, pyload_core):
+    with app.app_context():
+        pyload_core.api.add_user(ADMIN["username"], ADMIN["password"])
+        users = pyload_core.api.get_all_userdata().values()
+    yield next(user for user in users if user.name == ADMIN["username"])
+    with app.app_context():
+        pyload_core.api.remove_user(ADMIN["username"])
+
+
+def sign_in(page, live_server):
+    page.goto(f"{live_server}/login")
+    page.fill("#username", ADMIN["username"])
+    page.fill("#password", ADMIN["password"])
+    page.click("#login button[type='submit']")
+    expect(page).to_have_url(f"{live_server}/dashboard")
+
+
+@pytest.fixture
+def signed_in_page(page, live_server, admin):
+    sign_in(page, live_server)
+    return page
+
+
+@pytest.fixture
+def add_collector_package(pyload_core):
+    package_ids = []
+
+    def add(name):
+        links = [f"http://localhost/{name}-{letter}.bin" for letter in "abc"]
+        package_ids.append(pyload_core.api.add_package(name, links, Destination.COLLECTOR))
+        return package_ids[-1]
+
+    yield add
+    pyload_core.api.delete_packages(package_ids)
+
+
+@pytest.fixture
+def add_captcha(pyload_core):
+    manager = pyload_core.captcha_manager
+    tasks = []
+
+    def add(result_type="textual", **params):
+        params = {"plugin": "NovaHoster", "src": png_data_uri(200, 100), **params}
+        task = manager.new_task("png", params, result_type)
+        task.set_waiting(60)
+        manager.tasks.append(task)
+        tasks.append(task)
+        return task
+
+    yield add
+    for task in tasks:
+        manager.remove_task(task)
+
+
+@pytest.fixture
+def page_with_captcha(page, live_server, admin, add_captcha):
+    """Signs in after the captcha exists, so the page shows it without waiting for a poll."""
+
+    def open_page(result_type="textual", **params):
+        task = add_captcha(result_type, **params)
+        sign_in(page, live_server)
+        return page, task
+
+    return open_page
+
+
+def serve_captcha_frame(page):
+    page.route(
+        f"**{CAPTCHA_FRAME_PATH}",
+        lambda route: route.fulfill(content_type="text/html", body=CAPTCHA_FRAME),
+    )
+
+
+def png_data_uri(width, height):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    grayscale_header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    grey_rows = (b"\x00" + b"\x80" * width) * height
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", grayscale_header)
+        + chunk(b"IDAT", zlib.compress(grey_rows))
+        + chunk(b"IEND", b"")
+    )
+    return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def wait_until(condition, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "condition was not met in time"
+        time.sleep(0.05)
+
+
+def toast(page, text):
+    return page.locator("#toasts .toast", has_text=text)
+
+
+def collector_order(pyload_core, package_ids):
+    packages = sorted(pyload_core.api.get_collector(), key=lambda package: package.order)
+    return [package.pid for package in packages if package.pid in package_ids]
+
+
+# app.js
+
+
+def test_toast_disappears_after_its_lifetime(page, live_server, admin):
+    page.clock.install()
+    sign_in(page, live_server)
+    flashed = toast(page, "Logged in successfully")
+    expect(flashed).to_be_visible()
+
+    page.clock.fast_forward(TOAST_LIFETIME_MS)
+
+    expect(flashed).to_have_count(0, timeout=1000)
+
+
+def test_htmx_posts_carry_the_csrf_token(signed_in_page, pyload_core):
+    page = signed_in_page
+    toggle = page.locator("#toggle-proxy")
+    was_pressed = toggle.get_attribute("aria-pressed")
+    now_pressed = "false" if was_pressed == "true" else "true"
+    try:
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", now_pressed)
+
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", was_pressed)
+    finally:
+        if str(pyload_core.api.status_server().proxy).lower() != was_pressed:
+            pyload_core.api.toggle_proxy()
+
+    expect(page.locator("#toasts .toast-error")).to_have_count(0)
+
+
+def test_csrf_token_of_a_response_is_sent_with_the_next_request(signed_in_page, pyload_core):
+    page = signed_in_page
+    sent_tokens = []
+
+    def rotate_token_then_swallow(route):
+        sent_tokens.append(route.request.headers.get("x-csrftoken"))
+        if len(sent_tokens) == 1:
+            response = route.fetch()
+            route.fulfill(
+                response=response, headers={**response.headers, "X-CSRFToken": "rotated token"}
+            )
+        else:
+            route.fulfill(status=204)
+
+    page.route("**/fragments/server/toggle-proxy", rotate_token_then_swallow)
+    toggle = page.locator("#toggle-proxy")
+    was_pressed = toggle.get_attribute("aria-pressed")
+    try:
+        toggle.click()
+        expect(toggle).not_to_have_attribute("aria-pressed", was_pressed)
+
+        toggle.click()
+        wait_until(lambda: len(sent_tokens) == 2)
+    finally:
+        if str(pyload_core.api.status_server().proxy).lower() != was_pressed:
+            pyload_core.api.toggle_proxy()
+
+    assert sent_tokens[0] != "rotated token"
+    assert sent_tokens[1] == "rotated token"
+
+
+def test_failed_request_shows_an_error_toast(signed_in_page):
+    page = signed_in_page
+    page.route(
+        "**/fragments/server/toggle-proxy", lambda route: route.fulfill(status=500, body="broken")
+    )
+
+    page.click("#toggle-proxy")
+
+    expect(page.locator("#toasts .toast-error")).to_contain_text("500")
+
+
+def test_repeated_message_is_shown_as_one_toast(signed_in_page):
+    page = signed_in_page
+    page.route(
+        "**/fragments/server/toggle-proxy", lambda route: route.fulfill(status=500, body="broken")
+    )
+    page.evaluate(
+        """() => {
+            window.reportedErrors = 0;
+            document.body.addEventListener("htmx:responseError", () => window.reportedErrors++);
+        }"""
+    )
+
+    page.click("#toggle-proxy")
+    page.wait_for_function("window.reportedErrors === 1")
+    page.click("#toggle-proxy")
+    page.wait_for_function("window.reportedErrors === 2")
+
+    expect(page.locator("#toasts .toast-error")).to_have_count(1)
+
+
+def test_unreachable_server_shows_the_offline_toast(signed_in_page):
+    page = signed_in_page
+    page.route("**/fragments/server/toggle-proxy", lambda route: route.abort())
+
+    page.click("#toggle-proxy")
+
+    expect(page.locator("#toasts .toast-error")).to_have_text("Server not reachable")
+
+
+def test_dialog_opens_and_closes_with_its_buttons(signed_in_page):
+    page = signed_in_page
+    dialog = page.locator("#add-package")
+
+    page.click("[data-open-dialog='add-package']")
+    expect(dialog).to_have_attribute("open", "")
+
+    dialog.locator("[data-close-dialog]").click()
+    expect(dialog).not_to_have_attribute("open", "")
+
+
+def test_submit_button_has_the_focus_again_after_its_request(signed_in_page):
+    page = signed_in_page
+    page.click("[data-open-dialog='add-package']")
+    submit = page.locator("#add-package-submit")
+
+    submit.focus()
+    page.keyboard.press("Enter")
+
+    expect(page.locator("#add-package-form .notice-error").first).to_be_visible()
+    expect(submit).to_be_enabled()
+    expect(submit).to_be_focused()
+
+
+# captcha.js
+
+
+def test_new_captcha_marks_the_tab_title_and_shows_a_toast(
+    signed_in_page, pyload_core, add_captcha
+):
+    page = signed_in_page
+    expect(page).to_have_title("Dashboard - pyLoadarr")
+
+    task = add_captcha()
+
+    expect(page).to_have_title("(!) Dashboard - pyLoadarr", timeout=2 * STATUS_POLL_MS)
+    expect(toast(page, "New Captcha Request")).to_be_visible()
+
+    pyload_core.captcha_manager.remove_task(task)
+
+    expect(page).to_have_title("Dashboard - pyLoadarr", timeout=2 * STATUS_POLL_MS)
+
+
+def test_waiting_captcha_marks_the_tab_title_on_load(page, live_server, admin, add_captcha):
+    add_captcha()
+
+    sign_in(page, live_server)
+
+    expect(page).to_have_title("(!) Dashboard - pyLoadarr")
+    expect(toast(page, "New Captcha Request")).to_have_count(0)
+
+
+def test_textual_captcha_is_solved_in_the_dialog(page_with_captcha):
+    page, task = page_with_captcha()
+    dialog = page.locator("#captcha")
+
+    page.click("#captcha-waiting")
+    expect(dialog).to_have_attribute("open", "")
+    expect(dialog.locator("#captcha-result")).to_be_focused()
+    dialog.locator("#captcha-result").fill("nova text")
+    dialog.locator("button[type='submit']").click()
+
+    expect(dialog).not_to_have_attribute("open", "")
+    assert task.result == "nova text"
+
+
+def test_closed_captcha_dialog_is_emptied(page_with_captcha):
+    page, _ = page_with_captcha()
+    dialog = page.locator("#captcha")
+    page.click("#captcha-waiting")
+    expect(dialog.locator("#captcha-form")).to_be_visible()
+
+    dialog.locator("[data-close-dialog]").click()
+
+    expect(dialog).not_to_have_attribute("open", "")
+    expect(dialog.locator("*")).to_have_count(0)
+
+
+def test_positional_captcha_submits_the_clicked_image_position(page_with_captcha):
+    width, height = 3200, 1600
+    page, task = page_with_captcha("positional", src=png_data_uri(width, height))
+    page.click("#captcha-waiting")
+    image = page.locator("[data-captcha-position]")
+    expect(image).to_be_visible()
+    shown = image.bounding_box()
+    image_pixels_per_shown_pixel = width / shown["width"]
+    assert image_pixels_per_shown_pixel > 1.5
+
+    image.click(position={"x": shown["width"] / 4, "y": shown["height"] / 2})
+
+    wait_until(lambda: task.result is not None)
+    x, y = task.result
+    assert x == pytest.approx(width / 4, abs=image_pixels_per_shown_pixel)
+    assert y == pytest.approx(height / 2, abs=image_pixels_per_shown_pixel)
+
+
+@pytest.mark.parametrize(
+    "response, expected_result",
+    [("solved token", "solved token"), ({"token": "solved"}, '{"token":"solved"}')],
+)
+def test_interactive_captcha_talks_to_its_frame(
+    page_with_captcha, live_server, response, expected_result
+):
+    page, task = page_with_captcha(
+        "interactive", url=f"{live_server}{CAPTCHA_FRAME_PATH}", sitekey="nova <site> key"
+    )
+    serve_captcha_frame(page)
+    dialog = page.locator("#captcha")
+
+    page.click("#captcha-waiting")
+
+    expect(dialog.locator(".captcha-frame-scroll")).to_be_visible()
+    expect(dialog.locator(".captcha-note")).to_be_hidden()
+    expect(dialog.locator(".captcha-frame-clip")).to_have_css("width", "300px")
+    expect(dialog.locator(".captcha-frame-clip")).to_have_css("height", "100px")
+    expect(dialog.locator("[data-captcha-frame]")).to_have_css("left", "-10px")
+    expect(dialog.locator("[data-captcha-frame]")).to_have_css("top", "-20px")
+    frame = page.frame(url=f"**{CAPTCHA_FRAME_PATH}")
+    assert frame.evaluate("window.receivedParams.sitekey") == "nova <site> key"
+
+    frame.evaluate(
+        """([actionCode, response]) =>
+            window.parent.postMessage(JSON.stringify({ actionCode, params: { response } }), "*")""",
+        [SUBMIT_RESPONSE, response],
+    )
+
+    expect(dialog).not_to_have_attribute("open", "")
+    assert task.result == expected_result
+
+
+def test_messages_from_other_windows_are_ignored(page_with_captcha, live_server):
+    page, task = page_with_captcha("interactive", url=f"{live_server}{CAPTCHA_FRAME_PATH}")
+    serve_captcha_frame(page)
+    page.click("#captcha-waiting")
+    expect(page.locator("#captcha .captcha-frame-scroll")).to_be_visible()
+
+    page.evaluate(
+        """(actionCode) =>
+            window.postMessage(JSON.stringify({ actionCode, params: { response: "forged" } }), "*")""",
+        SUBMIT_RESPONSE,
+    )
+    page.evaluate("new Promise((resolve) => setTimeout(resolve, 200))")
+
+    expect(page.locator("#captcha")).to_have_attribute("open", "")
+    assert task.result is None
+
+
+# packages.js
+
+
+def test_select_all_checks_and_unchecks_every_package(signed_in_page, live_server, add_collector_package):
+    page = signed_in_page
+    for name in ("nova-select-1", "nova-select-2"):
+        add_collector_package(name)
+    page.goto(f"{live_server}/collector")
+    package_count = page.locator("input[name='selected']").count()
+    assert package_count >= 2
+
+    page.check("[data-select-all]")
+    expect(page.locator("input[name='selected']:checked")).to_have_count(package_count)
+
+    page.uncheck("[data-select-all]")
+    expect(page.locator("input[name='selected']:checked")).to_have_count(0)
+
+
+def test_dragging_a_package_below_another_reorders_it(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    first, second, third = (add_collector_package(f"nova-drag-{n}") for n in (1, 2, 3))
+    page.goto(f"{live_server}/collector")
+    target = page.locator(f"#package-{third}")
+    lower_half = {"x": 20, "y": target.bounding_box()["height"] - 4}
+
+    page.locator(f"#package-{first} > .package-summary [data-drag-handle]").drag_to(
+        target, target_position=lower_half
+    )
+
+    wait_until(lambda: collector_order(pyload_core, {first, second, third}) == [second, third, first])
+    expect(page.locator("body")).not_to_have_class(re.compile("is-dragging"))
+    expect(page.locator("[data-sortable-item].dragging")).to_have_count(0)
+    shown = page.locator(".package-list > li").evaluate_all("items => items.map(item => item.id)")
+    assert [f"package-{pid}" for pid in (second, third, first)] == [
+        item for item in shown if item in {f"package-{pid}" for pid in (first, second, third)}
+    ]
+
+
+def test_package_dropped_on_a_link_of_an_open_package_lands_next_to_that_package(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    dragged, open_package = (add_collector_package(f"nova-nested-{n}") for n in (1, 2))
+    last_link = max(
+        pyload_core.api.get_package_data(open_package).links, key=lambda link: link.order
+    )
+    page.goto(f"{live_server}/collector")
+    page.click(f"#package-toggle-{open_package}")
+    target = page.locator(f"#file-{last_link.fid}")
+    expect(target).to_be_visible()
+
+    page.locator(f"#package-{dragged} > .package-summary [data-drag-handle]").drag_to(target)
+
+    wait_until(lambda: collector_order(pyload_core, {dragged, open_package}) == [open_package, dragged])
+
+
+def test_dragging_a_link_reorders_it_inside_its_package(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    package_id = add_collector_package("nova-drag-links")
+
+    def link_ids():
+        links = pyload_core.api.get_package_data(package_id).links
+        return [link.fid for link in sorted(links, key=lambda link: link.order)]
+
+    first, second, third = link_ids()
+    page.goto(f"{live_server}/collector")
+    page.click(f"#package-toggle-{package_id}")
+    target = page.locator(f"#file-{first}")
+    expect(target).to_be_visible()
+
+    page.locator(f"#file-{third} [data-drag-handle]").drag_to(
+        target, target_position={"x": 20, "y": 2}
+    )
+
+    wait_until(lambda: link_ids() == [third, first, second])
+    expect(page.locator(f"#package-toggle-{package_id}")).to_have_attribute("aria-expanded", "true")
+
+
+# settings.js
+
+
+def test_plugin_filter_narrows_the_menu(signed_in_page, live_server):
+    page = signed_in_page
+    page.goto(f"{live_server}/settings?tab=plugins")
+    items = page.locator("#plugin-menu [data-menu-item]")
+    shown = page.locator("#plugin-menu [data-menu-item]:visible")
+    empty_note = page.locator("#plugin-menu [data-menu-empty]")
+    all_count = items.count()
+
+    page.fill("#plugin-search", "  megaco  ")
+    expect(shown).not_to_have_count(all_count)
+    for name in shown.all_inner_texts():
+        assert "megaco" in name.lower()
+    assert shown.count() >= 1
+    expect(empty_note).to_be_hidden()
+
+    page.fill("#plugin-search", "no such plugin anywhere")
+    expect(shown).to_have_count(0)
+    expect(empty_note).to_be_visible()
+
+    page.fill("#plugin-search", "")
+    expect(shown).to_have_count(all_count)
+    expect(empty_note).to_be_hidden()
+
+
+def test_clicked_menu_section_becomes_the_current_one(signed_in_page, live_server):
+    page = signed_in_page
+    page.goto(f"{live_server}/settings")
+    items = page.locator("[data-menu] [data-menu-item]")
+    expect(items.first).to_have_attribute("aria-current", "true")
+
+    items.nth(1).click()
+
+    expect(items.nth(1)).to_have_attribute("aria-current", "true")
+    expect(page.locator("[data-menu] [aria-current]")).to_have_count(1)
+    expect(page.locator("#config-form h2")).to_have_text(items.nth(1).inner_text())
+
+
+def test_path_chooser_fills_the_browsed_field(signed_in_page, live_server):
+    page = signed_in_page
+    page.goto(f"{live_server}/settings")
+    page.click("[data-menu-item^='general ']")
+    field = page.locator("#option-storage_folder")
+    expect(field).to_be_visible()
+    chooser = page.locator("#path-chooser")
+
+    page.click("[data-browse-input='option-storage_folder']")
+    expect(chooser).to_have_attribute("open", "")
+    started_in = chooser.locator(".path-current").inner_text()
+    chooser.get_by_role("button", name="Parent folder").click()
+    expect(chooser.locator(".path-current")).not_to_have_text(started_in)
+    parent = chooser.locator(".path-current").inner_text()
+    chooser.locator(".dialog-actions [data-choose-path]").click()
+
+    expect(chooser).not_to_have_attribute("open", "")
+    expect(field).to_have_value(parent)
+    assert parent != started_in
+
+
+def test_api_key_times_use_the_browser_time_zone(signed_in_page, live_server, app, pyload_core, admin):
+    page = signed_in_page
+    page.goto(f"{live_server}/settings?tab=users")
+    page.click(f"#user-apikeys-{admin.id}")
+    page.fill("#apikey-name", "nova browser key")
+    page.fill("#apikey-password", ADMIN["password"])
+    page.fill("#apikey-expires", "2031-05-06T07:08")
+
+    page.click("#apikey-submit")
+
+    expect(page.locator("#new-apikey")).to_be_visible()
+    expect(page.locator("#apikeys tbody tr td:nth-child(3) time")).to_have_text("2031-05-06 07:08")
+    chosen = datetime(2031, 5, 6, 7, 8, tzinfo=ZoneInfo(BROWSER_TIME_ZONE))
+    with app.app_context():
+        keys = pyload_core.api.get_apikeys(ADMIN["username"])["data"]
+    assert [key["expires_at"] for key in keys] == [int(chosen.timestamp() * 1000)]
+
+
+def test_copy_button_reports_the_copied_api_key(signed_in_page, live_server, admin):
+    page = signed_in_page
+    page.goto(f"{live_server}/settings?tab=users")
+    page.click(f"#user-apikeys-{admin.id}")
+    page.fill("#apikey-name", "nova copied key")
+    page.fill("#apikey-password", ADMIN["password"])
+    page.click("#apikey-submit")
+    new_key = page.locator("#new-apikey")
+    expect(new_key).to_be_visible()
+
+    page.click("[data-copy-from='new-apikey']")
+
+    expect(toast(page, "Copied!")).to_be_visible()
+    assert page.evaluate("window.getSelection().toString()") == new_key.input_value()

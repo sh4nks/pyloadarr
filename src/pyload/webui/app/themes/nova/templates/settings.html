@@ -68,7 +68,7 @@
   hx-target="this" hx-swap="morph:innerHTML"></section>
 
 {% elif tab == 'users' %}
-<p class="notice">{{ _('To reset default admin login run:') }} <code>pyload -r</code></p>
+<p class="notice">{{ _('To reset default admin login run:') }} <code>pyloadarr -r</code></p>
 <section id="users"
   hx-get="{{ url_for('settings_fragments.users') }}"
   hx-trigger="load, usersChanged from:body"

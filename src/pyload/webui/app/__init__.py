@@ -21,6 +21,7 @@ from .filters import TEMPLATE_FILTERS
 from .globals import TEMPLATE_GLOBALS
 from .handlers import ERROR_HANDLERS
 from .helpers import clear_all_user_sessions
+from .login_throttle import EXTENSION_KEY as LOGIN_THROTTLE, FailedLoginThrottle
 from .processors import CONTEXT_PROCESSORS
 
 
@@ -148,6 +149,10 @@ class App:
             app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxy_count)
 
     @classmethod
+    def _configure_login_throttle(cls, app):
+        app.extensions[LOGIN_THROTTLE] = FailedLoginThrottle()
+
+    @classmethod
     def _configure_logging(cls, app, pycore):
         # Inject our custom logger
         app.logger = pycore.log.getChild("webui")
@@ -164,6 +169,7 @@ class App:
         cls._configure_session(app, path_prefix or r"/")
         cls._configure_blueprints(app, path_prefix)
         cls._configure_extensions(app)
+        cls._configure_login_throttle(app)
         cls._configure_themes(app, path_prefix or "")
         cls._configure_handlers(app)
 

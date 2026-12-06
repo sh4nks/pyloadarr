@@ -68,7 +68,7 @@ jobs:
         run: uv sync --locked --all-extras
 
       - name: Test start-up
-        run: uv run pyload --dry-run
+        run: uv run pyloadarr --dry-run
 
       - name: Run tests
         run: |
@@ -80,7 +80,7 @@ jobs:
 
       - name: Regenerate OpenAPI spec
         if: matrix.python-version == '3.14'
-        run: uv run pyload --generate-api-spec
+        run: uv run pyloadarr --generate-api-spec
 
       - name: Check diff in generated OpenAPI spec
         if: matrix.python-version == '3.14'
@@ -93,6 +93,6 @@ jobs:
             echo "$output"
             echo "If you made changes to the pyload API make sure to re-generate the openapi.json specification"
             echo "Verify the changes still produce a valid specification and commit the file to the repo"
-            echo "To re-generate the specification run: uv run pyload --generate-api-spec"
+            echo "To re-generate the specification run: uv run pyloadarr --generate-api-spec"
             exit 1
           fi
