@@ -6,8 +6,8 @@ from operator import attrgetter
 from typing import NamedTuple
 
 import flask
-from flask_babel import gettext as _
-from flask_babel import lazy_gettext as _l
+from flask_babelplus import gettext as _
+from flask_babelplus import lazy_gettext as _l
 from werkzeug.utils import secure_filename
 
 from pyload.core.datatypes.enums import Destination

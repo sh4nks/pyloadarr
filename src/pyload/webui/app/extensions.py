@@ -1,4 +1,4 @@
-from flask_babel import Babel
+from flask_babelplus import Babel
 from flask_caching import Cache
 from flask_compress import Compress
 from flask_session import Session
