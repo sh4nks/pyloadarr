@@ -14,7 +14,8 @@
         hx-confirm="{{ _('Abort this download?') }}">{{ _('Abort') }}</button>
       {% endif %}
     </header>
-    <progress class="download-progress" max="100" value="{{ download.percent }}">{{ download.percent }}%</progress>
+    <progress class="download-progress" max="100" value="{{ download.percent }}"
+      aria-label="{{ _('Progress') }}: {{ download.name }}">{{ download.percent }}%</progress>
     <dl class="download-facts">
       <div><dt>{{ _('Package') }}</dt><dd>{{ download.package_name }}</dd></div>
       <div><dt>{{ _('Hoster') }}</dt><dd>{{ download.plugin }}</dd></div>

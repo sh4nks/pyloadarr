@@ -1,9 +1,9 @@
 <form id="edit-package-form" class="dialog-form"
   hx-post="{{ url_for('fragments.edit_package', package_id=package_id) }}"
   hx-target="this"
-  hx-swap="outerHTML"
+  hx-swap="morph:outerHTML"
   hx-disabled-elt="find button[type='submit']">
-  <h2>{{ _('Edit Package') }}</h2>
+  <h2 id="edit-package-title">{{ _('Edit Package') }}</h2>
 
   {% for error in errors %}
   <p class="notice notice-error" role="alert">{{ error }}</p>
@@ -21,6 +21,6 @@
 
   <div class="dialog-actions">
     <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
-    <button type="submit" class="button button-primary">{{ _('Save') }}</button>
+    <button type="submit" id="edit-package-submit" class="button button-primary">{{ _('Save') }}</button>
   </div>
 </form>

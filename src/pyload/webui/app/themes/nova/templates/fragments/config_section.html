@@ -1,7 +1,7 @@
 <form id="config-form" class="config-form" autocomplete="off"
   hx-post="{{ url_for('settings_fragments.save_config_section', category=category, section=section) }}"
   hx-target="this"
-  hx-swap="outerHTML"
+  hx-swap="morph:outerHTML"
   hx-disabled-elt="find button[type='submit']">
   <h2>{{ _(description) if category == 'core' else section }}</h2>
   {% if outline %}<p class="hint">{{ outline }}</p>{% endif %}
@@ -33,7 +33,8 @@
   {% elif option.type in ('folder', 'file') %}
   <div class="input-with-button">
     <input type="text" id="{{ field_id }}" name="{{ name }}" value="{{ option.value }}">
-    <button type="button" class="button" data-browse-for="{{ option.type }}" data-browse-input="{{ field_id }}">{{ _('Browse') }}</button>
+    <button type="button" class="button" data-browse-for="{{ option.type }}" data-browse-input="{{ field_id }}"
+      aria-label="{{ _('Browse') }}: {{ _(option.desc) }}">{{ _('Browse') }}</button>
   </div>
 
   {% elif option.type == 'password' %}
@@ -49,6 +50,6 @@
   {% endfor %}
 
   <div class="dialog-actions">
-    <button type="submit" class="button button-primary">{{ _('Save') }}</button>
+    <button type="submit" id="config-submit" class="button button-primary">{{ _('Save') }}</button>
   </div>
 </form>

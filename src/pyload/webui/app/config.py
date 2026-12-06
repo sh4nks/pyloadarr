@@ -10,6 +10,7 @@ class BaseConfig:
     TESTING = False
     SESSION_COOKIE_SAMESITE = "Lax"
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024  #: 16 Megabytes
+    WTF_CSRF_TIME_LIMIT = None
     #: Extensions
     # BCRYPT_LOG_ROUNDS = 13
     # DEBUG_TB_ENABLED = False

@@ -2,9 +2,9 @@
   hx-post="{{ url_for('fragments.add_package') }}"
   hx-encoding="multipart/form-data"
   hx-target="this"
-  hx-swap="outerHTML"
+  hx-swap="morph:outerHTML"
   hx-disabled-elt="find button[type='submit']">
-  <h2>{{ _('Add Package') }}</h2>
+  <h2 id="add-package-title">{{ _('Add Package') }}</h2>
   <p class="hint">{{ _('Paste your links or upload a container.') }}</p>
 
   {% for error in errors %}
@@ -31,6 +31,6 @@
 
   <div class="dialog-actions">
     <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
-    <button type="submit" class="button button-primary">{{ _('Add Package') }}</button>
+    <button type="submit" id="add-package-submit" class="button button-primary">{{ _('Add Package') }}</button>
   </div>
 </form>

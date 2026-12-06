@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:${PYTHON_VERSION}-slim
 
-ARG APT_PACKAGES="7zip"
+ARG APT_PACKAGES="7zip ffmpeg tesseract-ocr"
 
 RUN apt-get update && \
     apt-get install --yes --no-install-recommends $APT_PACKAGES && \

@@ -88,7 +88,8 @@
           {{ order_controls({'endpoint': 'fragments.package_action', 'destination': destination, 'package_id': package.pid, 'action': 'order'}, packages, loop.index0, package.name) }}
         </div>
 
-        <progress class="package-progress" max="{{ links_total or 1 }}" value="{{ package.linksdone or 0 }}"></progress>
+        <progress class="package-progress" max="{{ links_total or 1 }}" value="{{ package.linksdone or 0 }}"
+          aria-label="{{ _('Progress') }}: {{ package.name }}"></progress>
 
         {% if is_expanded %}
         <input type="hidden" name="expanded" value="{{ package.pid }}">

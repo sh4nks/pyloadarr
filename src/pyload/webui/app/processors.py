@@ -8,7 +8,6 @@ def pre_processor():
     user = parse_userdata()
     perms = parse_permissions()
     status = {}
-    captcha = False
     update = False
     plugins = False
 
@@ -16,7 +15,6 @@ def pre_processor():
 
     if user["is_authenticated"]:
         status = api.status_server()
-        captcha = api.is_captcha_waiting()
 
         # check if update check is available
         info = api.get_info_by_plugin("UpdateManager")
@@ -27,9 +25,7 @@ def pre_processor():
     return {
         "user": user,
         "status": status,
-        "captcha": captcha,
         "perms": perms,
-        "url": flask.request.url,
         "update": update,
         "plugins": plugins,
     }

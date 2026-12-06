@@ -7,7 +7,7 @@
 {% set follows_newest = 'start_line' not in request.view_args and not request.form.get('from') %}
 {% set options_url = url_for('app.logs', start_line=shown_lines|min) if shown_lines and not follows_newest else url_for('app.logs') %}
 
-<div id="log-view" hx-target="this" hx-select="#log-view" hx-swap="outerHTML">
+<div id="log-view" hx-target="this" hx-select="#log-view" hx-swap="morph:outerHTML">
   <h1>{{ _('Logs') }}</h1>
 
   {% if warning %}
@@ -30,7 +30,7 @@
 
     <form id="log-options" class="toolbar-end log-options" hx-post="{{ options_url }}" hx-trigger="change">
       <label class="check-field">
-        <input type="checkbox" name="reversed" {% if reversed %}checked{% endif %}>
+        <input type="checkbox" id="log-reversed" name="reversed" {% if reversed %}checked{% endif %}>
         {{ _('Reversed') }}
       </label>
       <label for="log-perpage">{{ _('Lines per page') }}</label>

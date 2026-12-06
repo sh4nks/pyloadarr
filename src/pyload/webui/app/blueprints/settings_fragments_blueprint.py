@@ -13,10 +13,12 @@ from .fragments_blueprint import (
     fragment,
     opening_dialog,
     pyload_api,
+    send_fresh_csrf_token,
     with_events,
 )
 
 bp = flask.Blueprint("settings_fragments", __name__)
+bp.after_request(send_fresh_csrf_token)
 
 SETTINGS_DIALOG = "settings-dialog"
 SECTION_META_KEYS = ("desc", "outline")
@@ -81,6 +83,16 @@ def submitted_option_value(option, name):
     return flask.request.form.get(name)
 
 
+def is_stored_value(option, submitted):
+    if str(submitted) == str(option["value"]):
+        return True
+    try:
+        as_stored = pyload_api().pyload.config.cast(option["type"], submitted)
+    except (TypeError, ValueError):
+        return False
+    return as_stored == option["value"]
+
+
 @bp.route(
     "/fragments/settings/<any(core,plugin):category>/<section>",
     methods=["POST"],
@@ -94,7 +106,7 @@ def save_config_section(category, section):
     changed = {}
     for name, option in options.items():
         value = submitted_option_value(option, name)
-        if value is not None and str(value) != str(option["value"]):
+        if value is not None and not is_stored_value(option, value):
             changed[name] = option["value"]
             api.set_config_value(section, name, value, category)
 
@@ -120,6 +132,14 @@ def nearest_directory(path):
     return path
 
 
+def is_valid_unicode(name):
+    try:
+        name.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def directory_entries(directory, include_files):
     try:
         entries = list(os.scandir(directory))
@@ -128,6 +148,8 @@ def directory_entries(directory, include_files):
 
     listed = []
     for entry in entries:
+        if not is_valid_unicode(entry.name):
+            continue
         try:
             is_directory = entry.is_dir()
         except OSError:
@@ -189,6 +211,13 @@ def first_option(account, name, default):
     return values[0]
 
 
+def editable_options(account):
+    return {
+        "time": first_option(account, "time", ""),
+        "limit_dl": first_option(account, "limit_dl", "0"),
+    }
+
+
 def render_accounts(refresh=False):
     accounts = [
         {
@@ -198,8 +227,7 @@ def render_accounts(refresh=False):
             "premium": account.premium,
             "traffic_left": describe_traffic(account.trafficleft),
             "valid_until": describe_validity(account.validuntil),
-            "time": first_option(account, "time", ""),
-            "limit_dl": first_option(account, "limit_dl", "0"),
+            **editable_options(account),
         }
         for account in pyload_api().get_accounts(refresh)
     ]
@@ -248,6 +276,18 @@ def add_account():
     return closing_dialog(_("Account added"), accountsChanged=True)
 
 
+def changed_options(stored, time_window, limit_dl):
+    options = {}
+    if time_window != stored["time"]:
+        if not time_window:
+            options["time"] = []
+        elif "-" in time_window:
+            options["time"] = [time_window]
+    if limit_dl != stored["limit_dl"] and limit_dl.isdecimal():
+        options["limit_dl"] = [limit_dl]
+    return options
+
+
 @bp.route("/fragments/accounts/update", methods=["POST"], endpoint="update_accounts")
 @fragment("ACCOUNTS")
 def update_accounts():
@@ -259,12 +299,16 @@ def update_accounts():
     if len({len(column) for column in columns}) != 1:
         flask.abort(400)
 
+    stored_options = {
+        (account.type, account.login): editable_options(account)
+        for account in api.get_accounts(False)
+    }
     for account_type, login, password, time_window, limit_dl in zip(*columns):
-        options = {}
-        if "-" in time_window:
-            options["time"] = [time_window.strip()]
-        if limit_dl.strip().isdecimal():
-            options["limit_dl"] = [limit_dl.strip()]
+        stored = stored_options.get((account_type, login))
+        if stored is None:
+            continue
+
+        options = changed_options(stored, time_window.strip(), limit_dl.strip())
         if password or options:
             api.update_account(account_type, login, password or None, options)
 
@@ -421,10 +465,20 @@ def change_password(user_id):
     return closing_dialog(_("Password successfully changed"))
 
 
+def to_server_time(milliseconds):
+    try:
+        return datetime.fromtimestamp(milliseconds / 1000).astimezone()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def describe_timestamp(milliseconds, never):
     if not milliseconds:
-        return never
-    return datetime.fromtimestamp(milliseconds / 1000).strftime("%Y-%m-%d %H:%M")
+        return {"text": never, "iso": None}
+    moment = to_server_time(milliseconds)
+    if moment is None:
+        return {"text": _("Invalid date"), "iso": None}
+    return {"text": moment.strftime("%Y-%m-%d %H:%M"), "iso": moment.isoformat()}
 
 
 def render_apikeys(user, errors=(), new_key=None, values=None):
@@ -468,6 +522,9 @@ def generate_apikey(user_id):
         return render_apikeys(user, [_("Enter a name for this API key.")], values=form)
 
     expires = form.get("expires", type=int) or 0
+    if to_server_time(expires) is None:
+        return render_apikeys(user, [_("Enter a valid expiry date.")], values=form)
+
     result = pyload_api().generate_apikey(
         user.name, form.get("password", ""), name, expires
     )

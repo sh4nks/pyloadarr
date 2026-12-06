@@ -15,6 +15,7 @@
   <span class="status-item">
     <span class="dot {% if enabled %}dot-on{% else %}dot-off{% endif %}"></span>
     {{ label }}
+    <span class="visually-hidden">{{ _('on') if enabled else _('off') }}</span>
   </span>
   {% endif %}
   {%- endmacro %}
@@ -29,9 +30,9 @@
   </span>
   <span class="status-item">
     <span class="status-label">{{ _('Queue:') }}</span>
-    <b title="{{ _('Active') }}">{{ status.active }}</b> /
-    <b title="{{ _('Queued') }}">{{ status.queue }}</b> /
-    <b title="{{ _('Total') }}">{{ status.total }}</b>
+    <b title="{{ _('Active') }}">{{ status.active }}</b><span class="visually-hidden"> {{ _('Active') }}</span> /
+    <b title="{{ _('Queued') }}">{{ status.queue }}</b><span class="visually-hidden"> {{ _('Queued') }}</span> /
+    <b title="{{ _('Total') }}">{{ status.total }}</b><span class="visually-hidden"> {{ _('Total') }}</span>
   </span>
   {{ toggle('toggle-reconnect', 'toggle-reconnect', status.reconnect, _('Reconnect')) }}
   {{ toggle('toggle-proxy', 'toggle-proxy', status.proxy, _('Proxy')) }}

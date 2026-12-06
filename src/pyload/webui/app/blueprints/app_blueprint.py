@@ -1,10 +1,7 @@
 import datetime
-import mimetypes
-import operator
 import os
 import re
 import sys
-import time
 from logging import getLogger
 from urllib.parse import unquote
 
@@ -16,11 +13,9 @@ from pyload.core.utils import format, fs
 from ..helpers import (
     clear_session,
     get_client_ip,
-    get_permission,
     get_redirect_url,
     is_authenticated,
     login_required,
-    permlist,
     render_base,
     render_template,
     set_session,
@@ -39,18 +34,6 @@ def favicon():
     return flask.redirect(location)
 
 
-@bp.route("/web/<path:filename>", endpoint="web")
-def render(filename):
-    # Allow login.html without authentication, protect all other files
-    if filename != "login.html" and not is_authenticated():
-        location = flask.url_for("app.login", next="index")
-        return flask.redirect(location)
-
-    mimetype = mimetypes.guess_type(filename)[0] or "text/html"
-    data = render_template(filename)
-    return flask.Response(data, mimetype=mimetype)
-
-
 @bp.route("/robots.txt", endpoint="robots")
 def robots():
     return "User-agent: *\nDisallow: /"
@@ -58,27 +41,7 @@ def robots():
 
 @bp.route("/manifest.json", endpoint="manifest")
 def manifest():
-    return flask.jsonify({
-        "name": "pyLoad",
-        "short_name": "pyLoad",
-        "start_url": flask.url_for("app.dashboard"),
-        "display": "standalone",
-        "scope": "/",
-        "background_color": "#ffffff",
-        "theme_color": "#007bff",
-        "icons": [
-            {
-                "src": static_file_url("img/favicon.ico"),
-                "sizes": "64x64 128x128 256x256",
-                "type": "image/x-icon"
-            }
-        ]
-    })
-
-
-@bp.route("/qr-redirector", endpoint="qr_redirector")
-def qr_redirector():
-    return flask.send_from_directory("static", "qr-redirector.html")
+    return flask.Response(render_template("manifest.json"), mimetype="application/manifest+json")
 
 
 # TODO: Rewrite login route using flask-login
@@ -239,165 +202,10 @@ def settings():
     conf = api.get_config()
     plugin = api.get_plugin_config()
 
-    conf_menu = []
-    plugin_menu = []
+    conf_menu = [(entry, conf[entry].description) for entry in sorted(conf)]
+    plugin_menu = [(entry, plugin[entry].description) for entry in sorted(plugin)]
 
-    for entry in sorted(conf.keys()):
-        conf_menu.append((entry, conf[entry].description))
-
-    for entry in sorted(plugin.keys()):
-        plugin_menu.append((entry, plugin[entry].description))
-
-    accs = []
-
-    for userdata in api.get_accounts(False):
-        if userdata.trafficleft is None:
-            trafficleft = "not available"
-        elif userdata.trafficleft == -1:
-            trafficleft = "unlimited"
-        elif userdata.trafficleft == 0:
-            trafficleft = "drained"
-        else:
-            trafficleft = format.size(userdata.trafficleft)
-
-        if userdata.validuntil == -1:
-            validuntil = "unlimited"
-        elif not userdata.validuntil:
-            validuntil = "not available"
-        else:
-            t = time.localtime(userdata.validuntil)
-            validuntil = time.strftime("%d.%m.%Y", t)
-
-        if "time" in userdata.options:
-            try:
-                _time = userdata.options["time"][0]
-            except Exception:
-                _time = ""
-        else:
-            _time = ""
-
-        if "limit_dl" in userdata.options:
-            try:
-                limitdl = userdata.options["limit_dl"][0]
-            except Exception:
-                limitdl = "0"
-        else:
-            limitdl = "0"
-
-        accs.append(
-            {
-                "type": userdata.type,
-                "login": userdata.login,
-                "valid": userdata.valid,
-                "premium": userdata.premium,
-                "trafficleft": trafficleft,
-                "validuntil": validuntil,
-                "limitdl": limitdl,
-                "time": _time,
-            }
-        )
-
-    all_users = api.get_all_userdata()
-    users = {}
-    for userdata in all_users.values():
-        name = userdata.name
-        users[name] = {"perms": get_permission(userdata.permission)}
-        users[name]["perms"]["admin"] = userdata.role == 0
-
-    admin_menu = {
-        "permlist": permlist(),
-        "users": users
-    }
-
-    context = {
-        "conf": {"plugin": plugin_menu, "general": conf_menu, "accs": accs, "admin": admin_menu},
-        "types": api.get_account_types(),
-        "path_prefix": api.get_config_value("webui", "prefix"),
-    }
-    return render_template("settings.html", **context)
-
-
-@bp.route("/pathchooser/", endpoint="pathchooser")
-@bp.route("/filechooser/", endpoint="filechooser")
-@login_required("SETTINGS")
-def pathchooser():
-    browse_for = "folder" if flask.request.endpoint == "app.pathchooser" else "file"
-    path = os.path.normpath(flask.request.args.get('path', ""))
-
-    if os.path.isfile(path):
-        oldfile = path
-        path = os.path.dirname(path)
-    else:
-        oldfile = ""
-
-    abs = False
-
-    if os.path.isdir(path):
-        if os.path.isabs(path):
-            cwd = os.path.realpath(path)
-            abs = True
-        else:
-            cwd = os.path.relpath(path)
-    else:
-        cwd = os.getcwd()
-
-    cwd = os.path.normpath(os.path.realpath(cwd))
-    parentdir = os.path.dirname(cwd)
-    if not abs:
-        if os.path.realpath(cwd) == os.path.realpath("/"):
-            cwd = os.path.relpath(cwd)
-        else:
-            cwd = os.path.relpath(cwd) + os.path.sep
-        parentdir = os.path.relpath(parentdir) + os.path.sep
-
-    if os.path.realpath(cwd) == os.path.realpath("/"):
-        parentdir = ""
-
-    try:
-        folders = os.listdir(cwd)
-    except Exception:
-        folders = []
-
-    files = []
-
-    for f in folders:
-        try:
-            data = {"name": f, "fullpath": os.path.join(cwd, f)}
-            data["sort"] = data["fullpath"].lower()
-            data["modified"] = datetime.datetime.fromtimestamp(
-                int(os.path.getmtime(os.path.join(cwd, f)))
-            )
-            data["ext"] = os.path.splitext(f)[1]
-        except Exception:
-            continue
-
-        if os.path.isfile(os.path.join(cwd, f)):
-            data["type"] = "file"
-            data["size"] = os.path.getsize(os.path.join(cwd, f))
-
-            power = 0
-            while (data["size"] >> 10) > 0.3:
-                power += 1
-                data["size"] >>= 10
-            units = ("", "K", "M", "G", "T")
-            data["unit"] = units[power] + "Byte"
-        else:
-            data["type"] = "dir"
-            data["size"] = ""
-
-        files.append(data)
-
-    files = sorted(files, key=operator.itemgetter("type", "sort"))
-
-    context = {
-        "cwd": cwd,
-        "files": files,
-        "parentdir": parentdir,
-        "type": browse_for,
-        "oldfile": oldfile,
-        "absolute": abs,
-    }
-    return render_template("pathchooser.html", **context)
+    return render_template("settings.html", conf={"plugin": plugin_menu, "general": conf_menu})
 
 
 @bp.route("/logs", methods=["GET", "POST"], endpoint="logs")
@@ -437,7 +245,7 @@ def logs(start_line=-1):
     if not per_page:
         start_line = 0
 
-    if start_line < 1:
+    if start_line < 1 or start_line > len(log_entries):
         start_line = (
             1 if len(log_entries) - per_page + 1 < 1 or per_page == 0 else len(log_entries) - per_page + 1
         )
@@ -483,6 +291,10 @@ def logs(start_line=-1):
             if inpage_counter >= per_page > 0:
                 break
 
+    jumped_past_the_last_line = start_line == -1
+    if jumped_past_the_last_line:
+        start_line = len(log_entries) + 1
+
     if fro is None:  #: still not set, empty log?
         fro = datetime.datetime.now()
 
@@ -500,12 +312,6 @@ def logs(start_line=-1):
         "inext": (start_line + per_page) if start_line + per_page <= len(log_entries) else start_line,
     }
     return render_template("logs.html", **context)
-
-
-@bp.route("/filemanager", endpoint="filemanager")
-@login_required("MODIFY")
-def filemanager(path):
-    return render_template("filemanager.html")
 
 
 @bp.route("/info", endpoint="info")

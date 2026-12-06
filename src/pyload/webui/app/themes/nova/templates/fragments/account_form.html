@@ -1,9 +1,9 @@
 <form id="account-form" class="dialog-form" autocomplete="off"
   hx-post="{{ url_for('settings_fragments.add_account') }}"
   hx-target="this"
-  hx-swap="outerHTML"
+  hx-swap="morph:outerHTML"
   hx-disabled-elt="find button[type='submit']">
-  <h2>{{ _('Add Account') }}</h2>
+  <h2 id="settings-dialog-title">{{ _('Add Account') }}</h2>
   <p class="hint">{{ _('Enter your account data to use premium features') }}</p>
 
   {% for error in errors %}
@@ -25,6 +25,6 @@
 
   <div class="dialog-actions">
     <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
-    <button type="submit" class="button button-primary">{{ _('Add') }}</button>
+    <button type="submit" id="account-submit" class="button button-primary">{{ _('Add') }}</button>
   </div>
 </form>

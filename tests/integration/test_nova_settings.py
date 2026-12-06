@@ -44,6 +44,13 @@ def restore_download_config(pyload_core):
 
 
 @pytest.fixture
+def restore_proxy_type(pyload_core):
+    original = pyload_core.config.get("proxy", "type")
+    yield
+    pyload_core.config.set("proxy", "type", original)
+
+
+@pytest.fixture
 def settings_only_client(app, pyload_core):
     username = "nova_settings_only"
     password = "nova_settings_only_password"
@@ -76,7 +83,7 @@ def _user_named(pyload_core, name):
     return next((user for user in users if user.name == name), None)
 
 
-def test_settings_page_uses_nova(nova_theme, user_client):
+def test_settings_page_uses_nova(user_client):
     response = user_client.get("/settings")
     html = response.get_data(as_text=True)
 
@@ -106,7 +113,7 @@ def test_settings_page_uses_nova(nova_theme, user_client):
         ("nonsense", 'id="config-pane"'),
     ],
 )
-def test_settings_tabs(nova_theme, user_client, tab, marker):
+def test_settings_tabs(user_client, tab, marker):
     html = user_client.get("/settings", query_string={"tab": tab}).get_data(
         as_text=True
     )
@@ -114,7 +121,7 @@ def test_settings_tabs(nova_theme, user_client, tab, marker):
     assert marker in html
 
 
-def test_plugins_tab_lists_plugin_sections(nova_theme, user_client, pyload_core):
+def test_plugins_tab_lists_plugin_sections(user_client, pyload_core):
     plugin = sorted(pyload_core.api.get_plugin_config_dict())[0]
 
     html = user_client.get("/settings?tab=plugins").get_data(as_text=True)
@@ -122,12 +129,12 @@ def test_plugins_tab_lists_plugin_sections(nova_theme, user_client, pyload_core)
     assert f'hx-get="/fragments/settings/plugin/{plugin}"' in html
 
 
-def test_config_section_renders_controls_by_type(nova_theme, user_client):
+def test_config_section_renders_controls_by_type(user_client):
     download = user_client.get("/fragments/settings/core/download").get_data(
         as_text=True
     )
     general = user_client.get("/fragments/settings/core/general").get_data(as_text=True)
-    webui = user_client.get("/fragments/settings/core/webui").get_data(as_text=True)
+    proxy = user_client.get("/fragments/settings/core/proxy").get_data(as_text=True)
 
     assert download.lstrip().startswith('<form id="config-form"')
     assert 'hx-post="/fragments/settings/core/download"' in download
@@ -136,11 +143,14 @@ def test_config_section_renders_controls_by_type(nova_theme, user_client):
     assert (
         'data-browse-for="folder" data-browse-input="option-storage_folder"' in general
     )
-    assert re.search(r"<option selected>nova</option>", webui)
+    assert "<option selected>http</option>" in proxy
+    assert 'id="option-theme"' not in user_client.get(
+        "/fragments/settings/core/webui"
+    ).get_data(as_text=True)
     assert "<html" not in download
 
 
-def test_plugin_config_section(nova_theme, user_client, pyload_core):
+def test_plugin_config_section(user_client, pyload_core):
     plugin = sorted(pyload_core.api.get_plugin_config_dict())[0]
 
     response = user_client.get(f"/fragments/settings/plugin/{plugin}")
@@ -155,14 +165,12 @@ def test_plugin_config_section(nova_theme, user_client, pyload_core):
     "path",
     ["/fragments/settings/core/nonsense", "/fragments/settings/elsewhere/download"],
 )
-def test_unknown_config_section_is_not_found(nova_theme, user_client, path):
+def test_unknown_config_section_is_not_found(user_client, path):
     assert user_client.get(path).status_code == 404
     assert user_client.post(path).status_code == 404
 
 
-def test_save_config_section(
-    nova_theme, user_client, pyload_core, restore_download_config
-):
+def test_save_config_section(user_client, pyload_core, restore_download_config):
     config = pyload_core.config
     config.set("download", "limit_speed", True)
     config.set("download", "skip_existing", False)
@@ -186,7 +194,7 @@ def test_save_config_section(
 
 
 def test_rejected_config_value_is_reported(
-    nova_theme, user_client, pyload_core, restore_download_config
+    user_client, pyload_core, restore_download_config
 ):
     before = pyload_core.config.get("download", "max_downloads")
     data = _form_values(pyload_core, "download", max_downloads="many")
@@ -200,7 +208,61 @@ def test_rejected_config_value_is_reported(
     assert re.search(rf'id="option-max_downloads"[^>]*value="{before}"', html)
 
 
-def test_path_chooser_lists_folders(nova_theme, user_client, tmp_path):
+@pytest.mark.parametrize("same_value", ["03", " 3", "+3"])
+def test_resubmitting_the_stored_value_in_another_spelling_is_not_rejected(
+    user_client, pyload_core, restore_download_config, same_value
+):
+    pyload_core.config.set("download", "max_downloads", 3)
+    data = _form_values(pyload_core, "download", max_downloads=same_value)
+
+    response = user_client.post("/fragments/settings/core/download", data=data)
+    html = response.get_data(as_text=True)
+
+    assert pyload_core.config.get("download", "max_downloads") == 3
+    assert _events(response)["showToast"]["level"] == "info"
+    assert 'class="notice notice-error"' not in html
+
+
+def test_save_choice_option(user_client, pyload_core, restore_proxy_type):
+    data = _form_values(pyload_core, "proxy", type="socks5")
+
+    response = user_client.post("/fragments/settings/core/proxy", data=data)
+
+    assert pyload_core.config.get("proxy", "type") == "socks5"
+    assert "<option selected>socks5</option>" in response.get_data(as_text=True)
+
+
+INJECTED_CONFIG_LINES = (
+    '\ngeneral - "General":\n\tfolder storage_folder : "Injected" = /tmp/evil\n'
+)
+
+
+@pytest.mark.parametrize(
+    "section, option, accepted_value",
+    [("proxy", "type", "socks5"), ("permission", "user", "somebody")],
+)
+def test_newlines_cannot_inject_config_lines(
+    settings_only_client, pyload_core, section, option, accepted_value
+):
+    config = pyload_core.config
+    before = config.get(section, option)
+    storage_folder = config.get("general", "storage_folder")
+    data = _form_values(
+        pyload_core, section, **{option: accepted_value + INJECTED_CONFIG_LINES}
+    )
+
+    response = settings_only_client.post(
+        f"/fragments/settings/core/{section}", data=data
+    )
+
+    assert 'class="notice notice-error"' in response.get_data(as_text=True)
+    assert config.get(section, option) == before
+    assert config.get("general", "storage_folder") == storage_folder
+    with open(config.configpath, encoding="utf-8") as config_file:
+        assert "/tmp/evil" not in config_file.read()
+
+
+def test_path_chooser_lists_folders(user_client, tmp_path):
     (tmp_path / "Movies").mkdir()
     (tmp_path / "archive <1>").mkdir()
     (tmp_path / "notes.txt").write_text("x")
@@ -223,7 +285,7 @@ def test_path_chooser_lists_folders(nova_theme, user_client, tmp_path):
     )
 
 
-def test_path_chooser_offers_files(nova_theme, user_client, tmp_path):
+def test_path_chooser_offers_files(user_client, tmp_path):
     (tmp_path / "cert.pem").write_text("x")
 
     html = user_client.get(
@@ -234,9 +296,7 @@ def test_path_chooser_offers_files(nova_theme, user_client, tmp_path):
     assert f'data-choose-path="{tmp_path}"' not in html
 
 
-def test_path_chooser_starts_at_nearest_existing_folder(
-    nova_theme, user_client, tmp_path
-):
+def test_path_chooser_starts_at_nearest_existing_folder(user_client, tmp_path):
     (tmp_path / "cert.pem").write_text("x")
 
     for start in (tmp_path / "missing" / "deeper", tmp_path / "cert.pem"):
@@ -248,6 +308,20 @@ def test_path_chooser_starts_at_nearest_existing_folder(
     html = user_client.get("/fragments/paths?kind=folder").get_data(as_text=True)
     assert re.search(r'data-choose-path="/[^"]*"', html)
     assert user_client.get("/fragments/paths?kind=socket").status_code == 400
+
+
+def test_path_chooser_skips_names_that_are_not_valid_unicode(user_client, tmp_path):
+    (tmp_path / "Movies").mkdir()
+    os.mkdir(os.fsencode(tmp_path) + b"/broken \xff name")
+
+    response = user_client.get(
+        "/fragments/paths", query_string={"kind": "folder", "path": str(tmp_path)}
+    )
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert ">Movies</button>" in html
+    assert "broken" not in html
 
 
 def _fake_accounts(monkeypatch, pyload_core):
@@ -281,7 +355,7 @@ def _record_calls(monkeypatch, api, method_name):
     return calls
 
 
-def test_accounts_list(nova_theme, user_client, pyload_core, monkeypatch):
+def test_accounts_list(user_client, pyload_core, monkeypatch):
     refreshes = _fake_accounts(monkeypatch, pyload_core)
 
     html = user_client.get("/fragments/accounts").get_data(as_text=True)
@@ -299,7 +373,7 @@ def test_accounts_list(nova_theme, user_client, pyload_core, monkeypatch):
     assert refreshes == [False, True]
 
 
-def test_accounts_empty_state(nova_theme, user_client, pyload_core, monkeypatch):
+def test_accounts_empty_state(user_client, pyload_core, monkeypatch):
     monkeypatch.setattr(pyload_core.api, "get_accounts", lambda refresh: [])
 
     html = user_client.get("/fragments/accounts").get_data(as_text=True)
@@ -308,7 +382,7 @@ def test_accounts_empty_state(nova_theme, user_client, pyload_core, monkeypatch)
     assert 'id="account-add"' in html
 
 
-def test_add_account(nova_theme, user_client, pyload_core, monkeypatch):
+def test_add_account(user_client, pyload_core, monkeypatch):
     account_type = sorted(pyload_core.api.get_account_types())[0]
     calls = _record_calls(monkeypatch, pyload_core.api, "update_account")
 
@@ -343,37 +417,88 @@ def test_add_account(nova_theme, user_client, pyload_core, monkeypatch):
     assert 'class="notice notice-error"' in response.get_data(as_text=True)
 
 
-def test_update_accounts_only_sends_changes(
-    nova_theme, user_client, pyload_core, monkeypatch
+def _update_accounts(client, rows):
+    columns = ("type", "login", "password", "time", "limit_dl")
+    data = {column: [row[column] for row in rows] for column in columns}
+    return client.post("/fragments/accounts/update", data=data)
+
+
+MEGA_ROW = {
+    "type": "MegaCoNz",
+    "login": "me@example.org",
+    "password": "",
+    "time": "0:00-6:00",
+    "limit_dl": "3",
+}
+ALLDEBRID_ROW = {
+    "type": "AlldebridCom",
+    "login": 'odd "name"',
+    "password": "",
+    "time": "",
+    "limit_dl": "0",
+}
+
+
+def test_saving_untouched_accounts_updates_none(user_client, pyload_core, monkeypatch):
+    _fake_accounts(monkeypatch, pyload_core)
+    calls = _record_calls(monkeypatch, pyload_core.api, "update_account")
+
+    response = _update_accounts(user_client, [MEGA_ROW, ALLDEBRID_ROW])
+
+    assert response.status_code == 200
+    assert calls == []
+    assert "showToast" in _events(response)
+
+
+@pytest.mark.parametrize(
+    "row, changes, expected_call",
+    [
+        (
+            MEGA_ROW,
+            {"time": " 1:00-2:00 ", "limit_dl": "4"},
+            (
+                "MegaCoNz",
+                "me@example.org",
+                None,
+                {"time": ["1:00-2:00"], "limit_dl": ["4"]},
+            ),
+        ),
+        (MEGA_ROW, {"time": ""}, ("MegaCoNz", "me@example.org", None, {"time": []})),
+        (
+            MEGA_ROW,
+            {"limit_dl": "0"},
+            ("MegaCoNz", "me@example.org", None, {"limit_dl": ["0"]}),
+        ),
+        (
+            ALLDEBRID_ROW,
+            {"password": "new secret"},
+            ("AlldebridCom", 'odd "name"', "new secret", {}),
+        ),
+        (MEGA_ROW, {"time": "nonsense", "limit_dl": "x"}, None),
+        (ALLDEBRID_ROW, {"login": "deleted meanwhile", "password": "secret"}, None),
+    ],
+)
+def test_update_accounts_sends_only_what_changed(
+    user_client, pyload_core, monkeypatch, row, changes, expected_call
 ):
     _fake_accounts(monkeypatch, pyload_core)
     calls = _record_calls(monkeypatch, pyload_core.api, "update_account")
 
-    response = user_client.post(
-        "/fragments/accounts/update",
-        data={
-            "type": ["AlldebridCom", "MegaCoNz", "Other"],
-            "login": ["first", "second", "third"],
-            "password": ["new secret", "", ""],
-            "time": ["", "1:00-2:00", "nonsense"],
-            "limit_dl": ["x", "4", ""],
-        },
-    )
+    untouched = ALLDEBRID_ROW if row is MEGA_ROW else MEGA_ROW
+    response = _update_accounts(user_client, [untouched, {**row, **changes}])
 
     assert response.status_code == 200
-    assert calls == [
-        ("AlldebridCom", "first", "new secret", {}),
-        ("MegaCoNz", "second", None, {"time": ["1:00-2:00"], "limit_dl": ["4"]}),
-    ]
-    assert "showToast" in _events(response)
+    assert calls == ([expected_call] if expected_call else [])
 
+
+def test_update_accounts_rejects_uneven_columns(user_client):
     response = user_client.post(
         "/fragments/accounts/update", data={"type": ["A", "B"], "login": ["only one"]}
     )
     assert response.status_code == 400
 
 
-def test_delete_account(nova_theme, user_client, pyload_core, monkeypatch):
+def test_delete_account(user_client, pyload_core, monkeypatch):
     _fake_accounts(monkeypatch, pyload_core)
     calls = _record_calls(monkeypatch, pyload_core.api, "remove_account")
 
@@ -386,7 +511,7 @@ def test_delete_account(nova_theme, user_client, pyload_core, monkeypatch):
     assert calls == [("MegaCoNz", "me@example.org")]
 
 
-def test_users_list(nova_theme, user_client, temporary_user):
+def test_users_list(user_client, temporary_user):
     html = user_client.get("/fragments/users").get_data(as_text=True)
 
     assert f'id="user-{temporary_user.id}"' in html
@@ -398,7 +523,7 @@ def test_users_list(nova_theme, user_client, temporary_user):
     assert 'name="perms" value="SETTINGS"' in html
 
 
-def test_add_user(nova_theme, app, user_client, pyload_core):
+def test_add_user(app, user_client, pyload_core):
     name = "nova_added"
     try:
         response = user_client.get("/fragments/users/new")
@@ -443,7 +568,7 @@ def test_add_user(nova_theme, app, user_client, pyload_core):
             pyload_core.api.remove_user(name)
 
 
-def test_set_user_permissions(nova_theme, user_client, pyload_core, temporary_user):
+def test_set_user_permissions(user_client, pyload_core, temporary_user):
     path = f"/fragments/users/{temporary_user.id}/permissions"
 
     response = user_client.post(path, data={"perms": ["LIST", "MODIFY", "BOGUS"]})
@@ -459,7 +584,7 @@ def test_set_user_permissions(nova_theme, user_client, pyload_core, temporary_us
     assert updated.permission == 0
 
 
-def test_admin_cannot_demote_or_delete_themself(nova_theme, user_client, pyload_core):
+def test_admin_cannot_demote_or_delete_themself(user_client, pyload_core):
     own = _user_named(pyload_core, "pyload")
 
     response = user_client.post(f"/fragments/users/{own.id}/permissions", data={})
@@ -471,7 +596,7 @@ def test_admin_cannot_demote_or_delete_themself(nova_theme, user_client, pyload_
     assert user_client.get("/fragments/users").status_code == 200
 
 
-def test_delete_user(nova_theme, user_client, pyload_core, temporary_user):
+def test_delete_user(user_client, pyload_core, temporary_user):
     response = user_client.post(f"/fragments/users/{temporary_user.id}/delete")
 
     assert response.status_code == 200
@@ -480,7 +605,7 @@ def test_delete_user(nova_theme, user_client, pyload_core, temporary_user):
     assert user_client.post("/fragments/users/987654/delete").status_code == 404
 
 
-def test_change_password(nova_theme, user_client, pyload_core, temporary_user):
+def test_change_password(user_client, pyload_core, temporary_user):
     path = f"/fragments/users/{temporary_user.id}/password"
     api = pyload_core.api
 
@@ -519,7 +644,7 @@ def test_change_password(nova_theme, user_client, pyload_core, temporary_user):
     assert not api.check_auth(temporary_user.name, "first password")
 
 
-def test_api_keys(nova_theme, user_client, pyload_core, temporary_user):
+def test_api_keys(user_client, pyload_core, temporary_user):
     path = f"/fragments/users/{temporary_user.id}/apikeys"
     api = pyload_core.api
 
@@ -555,14 +680,70 @@ def test_api_keys(nova_theme, user_client, pyload_core, temporary_user):
 
     response = user_client.post(f"{path}/{stored['id']}/delete")
     assert api.get_apikeys(temporary_user.name)["data"] == []
+    assert not api.check_apikey(key)["success"]
     assert "apikey-delete-" not in response.get_data(as_text=True)
+
+
+def test_api_key_times_carry_the_moment_for_the_browser_time_zone(
+    user_client, pyload_core, temporary_user
+):
+    from datetime import datetime, timezone
+
+    path = f"/fragments/users/{temporary_user.id}/apikeys"
+    expires = 4102444800000
+    pyload_core.api.generate_apikey(
+        temporary_user.name, "first password", "phone", expires
+    )
+
+    html = user_client.get(path).get_data(as_text=True)
+
+    moments = [
+        datetime.fromisoformat(iso)
+        for iso in re.findall(r'<time datetime="([^"]+)" data-local-time>', html)
+    ]
+    assert datetime.fromtimestamp(expires / 1000, tz=timezone.utc) in moments
+    assert all(moment.tzinfo is not None for moment in moments)
+    assert "<td>Never</td>" in html
+
+
+def test_api_key_with_unrepresentable_expiry_is_rejected(
+    user_client, pyload_core, temporary_user
+):
+    path = f"/fragments/users/{temporary_user.id}/apikeys"
+
+    response = user_client.post(
+        path,
+        data={"name": "phone", "password": "first password", "expires": 10**17},
+    )
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert 'class="notice notice-error"' in html
+    assert 'value="phone"' in html
+    assert pyload_core.api.get_apikeys(temporary_user.name)["data"] == []
+
+
+def test_api_key_stored_with_unrepresentable_expiry_can_be_listed_and_deleted(
+    user_client, pyload_core, temporary_user
+):
+    path = f"/fragments/users/{temporary_user.id}/apikeys"
+    api = pyload_core.api
+    api.generate_apikey(temporary_user.name, "first password", "broken", 10**17)
+    (stored,) = api.get_apikeys(temporary_user.name)["data"]
+
+    response = user_client.get(path)
+    assert response.status_code == 200
+    assert f'id="apikey-delete-{stored["id"]}"' in response.get_data(as_text=True)
+
+    assert user_client.post(f"{path}/{stored['id']}/delete").status_code == 200
+    assert api.get_apikeys(temporary_user.name)["data"] == []
 
 
 @pytest.mark.parametrize(
     "action, method_name", [("restart", "restart"), ("quit", "kill")]
 )
 def test_restart_and_quit_call_the_api(
-    nova_theme, user_client, pyload_core, monkeypatch, action, method_name
+    user_client, pyload_core, monkeypatch, action, method_name
 ):
     calls = _record_calls(monkeypatch, pyload_core.api, method_name)
 
@@ -605,7 +786,7 @@ SETTINGS_REQUESTS = [
     "method, path", ADMIN_ONLY_REQUESTS + ACCOUNT_REQUESTS + SETTINGS_REQUESTS
 )
 def test_settings_fragments_send_anonymous_users_to_login(
-    nova_theme, anonymous_client, method, path
+    anonymous_client, method, path
 ):
     response = getattr(anonymous_client, method)(path)
 
@@ -614,7 +795,7 @@ def test_settings_fragments_send_anonymous_users_to_login(
 
 
 def test_settings_permission_does_not_reach_users_or_accounts(
-    nova_theme, settings_only_client, pyload_core
+    settings_only_client, pyload_core
 ):
     client = settings_only_client
     before = pyload_core.api.get_all_userdata()
@@ -635,7 +816,40 @@ def test_settings_permission_does_not_reach_users_or_accounts(
     assert 'id="restart-pyload"' not in html
 
 
-def test_list_permission_does_not_reach_settings(nova_theme, list_only_client):
+def test_list_permission_does_not_reach_settings(list_only_client):
     for method, path in SETTINGS_REQUESTS + ADMIN_ONLY_REQUESTS:
         response = getattr(list_only_client, method)(path)
         assert response.status_code == 403, path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/fragments/accounts/new",
+        "/fragments/users/new",
+        "/fragments/users/{user_id}/password",
+        "/fragments/users/{user_id}/apikeys",
+    ],
+)
+def test_settings_dialog_content_names_the_dialog(user_client, pyload_core, path):
+    user_id = next(iter(pyload_core.api.get_all_userdata()))
+
+    settings_html = user_client.get("/settings?tab=users").get_data(as_text=True)
+    fragment_html = user_client.get(path.format(user_id=user_id)).get_data(as_text=True)
+
+    assert (
+        'id="settings-dialog" class="dialog" aria-labelledby="settings-dialog-title"'
+        in settings_html
+    )
+    assert '<h2 id="settings-dialog-title">' in fragment_html
+
+
+def test_path_chooser_names_its_dialog_and_parent_entry(user_client, tmp_path):
+    html = user_client.get(
+        "/fragments/paths", query_string={"kind": "file", "path": str(tmp_path)}
+    )
+    html = html.get_data(as_text=True)
+
+    assert '<h2 id="path-chooser-title">' in html
+    assert 'aria-label="Parent folder">..</button>' in html
+    assert re.search(r"data-close-dialog\s+autofocus", html)

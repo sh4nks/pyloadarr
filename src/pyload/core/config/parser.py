@@ -11,6 +11,8 @@ from ..utils import purge
 # CONFIG_VERSION
 __version__ = 2
 
+SSL_VERIFY_CHOICE_FOR_FORMER_BOOLEAN = {"True": "on", "False": "off"}
+
 
 class ConfigParser:
     """
@@ -116,9 +118,16 @@ class ConfigParser:
         try:
             homeconf = self.parse_config(self.configpath)
             self.update_values(homeconf, self.config)
+            self.upgrade_boolean_ssl_verify()
 
         except Exception as exc:
             exc_logger.exception(exc)
+
+    def upgrade_boolean_ssl_verify(self):
+        option = self.config["general"]["ssl_verify"]
+        option["value"] = SSL_VERIFY_CHOICE_FOR_FORMER_BOOLEAN.get(
+            option["value"], option["value"]
+        )
 
     def parse_config(self, config_file):
         """

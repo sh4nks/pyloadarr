@@ -1,5 +1,9 @@
-<div id="apikeys" class="apikeys" hx-target="this" hx-swap="outerHTML">
-  <h2>{{ _('API Keys') }}</h2>
+{% macro moment(timestamp) -%}
+{% if timestamp.iso %}<time datetime="{{ timestamp.iso }}" data-local-time>{{ timestamp.text }}</time>{% else %}{{ timestamp.text }}{% endif %}
+{%- endmacro %}
+
+<div id="apikeys" class="apikeys" hx-target="this" hx-swap="morph:outerHTML">
+  <h2 id="settings-dialog-title">{{ _('API Keys') }}</h2>
   <p class="hint">{{ user.name }}</p>
 
   {% if new_key %}
@@ -18,24 +22,25 @@
     <table class="table">
       <thead>
         <tr>
-          <th>{{ _('Name') }}</th>
-          <th>{{ _('Created') }}</th>
-          <th>{{ _('Expires') }}</th>
-          <th>{{ _('Last Used') }}</th>
-          <th></th>
+          <th scope="col">{{ _('Name') }}</th>
+          <th scope="col">{{ _('Created') }}</th>
+          <th scope="col">{{ _('Expires') }}</th>
+          <th scope="col">{{ _('Last Used') }}</th>
+          <th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th>
         </tr>
       </thead>
       <tbody>
         {% for key in keys %}
         <tr>
           <td>{{ key.name }}</td>
-          <td>{{ key.created }}</td>
-          <td>{{ key.expires }}</td>
-          <td>{{ key.last_used }}</td>
+          <td>{{ moment(key.created) }}</td>
+          <td>{{ moment(key.expires) }}</td>
+          <td>{{ moment(key.last_used) }}</td>
           <td>
             <button type="button" id="apikey-delete-{{ key.id }}" class="button button-small button-danger"
               hx-post="{{ url_for('settings_fragments.delete_apikey', user_id=user.id, key_id=key.id) }}"
-              hx-confirm="{{ _('Are you sure you want to delete this API key?') }}">{{ _('Delete') }}</button>
+              hx-confirm="{{ _('Are you sure you want to delete this API key?') }}"
+              aria-label="{{ _('Delete') }}: {{ key.name }}">{{ _('Delete') }}</button>
           </td>
         </tr>
         {% endfor %}
@@ -68,7 +73,7 @@
 
     <div class="dialog-actions">
       <button type="button" class="button" data-close-dialog>{{ _('Close') }}</button>
-      <button type="submit" class="button button-primary">{{ _('Generate') }}</button>
+      <button type="submit" id="apikey-submit" class="button button-primary">{{ _('Generate') }}</button>
     </div>
   </form>
 </div>

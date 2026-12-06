@@ -9,7 +9,14 @@ function isCaptchaWaiting() {
   return document.querySelector("[data-captcha-waiting]");
 }
 
+const pageTitle = document.title;
+
+function markTabTitle(isWaiting) {
+  document.title = isWaiting ? `(!) ${pageTitle}` : pageTitle;
+}
+
 let wasCaptchaWaiting = Boolean(isCaptchaWaiting());
+markTabTitle(wasCaptchaWaiting);
 
 document.body.addEventListener("htmx:afterSettle", () => {
   const indicator = isCaptchaWaiting();
@@ -19,6 +26,7 @@ document.body.addEventListener("htmx:afterSettle", () => {
     );
   }
   wasCaptchaWaiting = Boolean(indicator);
+  markTabTitle(wasCaptchaWaiting);
 });
 
 function submitResult(form, result) {

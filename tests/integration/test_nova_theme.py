@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import time
 
 import pytest
 
@@ -9,7 +10,104 @@ USERNAME = "pyload"
 PASSWORD = "pyload"
 
 
-def test_login_page_uses_nova_assets(nova_theme, anonymous_client):
+def test_certificates_are_verified_by_default(tmp_path):
+    from pyload.core.config.parser import ConfigParser
+
+    assert ConfigParser(str(tmp_path / "fresh")).get("general", "ssl_verify") == "on"
+
+
+@pytest.mark.parametrize(
+    "stored, loaded",
+    [
+        ("True", "on"),
+        ("False", "off"),
+        ("off", "off"),
+        ("on (using aia-chaser)", "on (using aia-chaser)"),
+    ],
+)
+def test_ssl_verify_stored_as_boolean_is_loaded_as_choice(tmp_path, stored, loaded):
+    from pyload.core.config.parser import ConfigParser
+
+    stored_config = ConfigParser(str(tmp_path / "upstream"))
+    stored_config.config["general"]["ssl_verify"]["value"] = stored
+    stored_config.save()
+
+    config = ConfigParser(str(tmp_path / "upstream"))
+
+    assert config.get("general", "ssl_verify") == loaded
+
+
+USERSCRIPT = "js/captcha-interactive.user.js"
+
+
+@pytest.fixture
+def app_under_path_prefix(pyload_core, monkeypatch):
+    import flask_themes2
+
+    from pyload.webui.app import App
+
+    unregistered_blueprint = type(flask_themes2.themes_blueprint)(
+        "_themes", flask_themes2.__name__
+    )
+    monkeypatch.setattr(flask_themes2, "themes_blueprint", unregistered_blueprint)
+    return App(pyload_core, path_prefix="/pyload")
+
+
+def test_app_static_files_are_served_under_the_path_prefix(app_under_path_prefix):
+    client = app_under_path_prefix.test_client()
+
+    assert client.get(f"/pyload/static/{USERSCRIPT}").status_code == 200
+    assert client.get(f"/static/{USERSCRIPT}").status_code == 404
+    with app_under_path_prefix.test_request_context():
+        assert app_under_path_prefix.url_for("static", filename=USERSCRIPT) == (
+            f"/pyload/static/{USERSCRIPT}"
+        )
+
+
+def test_app_static_files_are_served_from_the_root_without_path_prefix(app, client):
+    assert client.get(f"/static/{USERSCRIPT}").status_code == 200
+    assert client.get(f"/pyload/static/{USERSCRIPT}").status_code == 404
+    with app.test_request_context():
+        assert app.url_for("static", filename=USERSCRIPT) == f"/static/{USERSCRIPT}"
+
+
+def test_theme_stored_by_an_upstream_install_is_ignored(tmp_path):
+    from pyload.core.config.parser import ConfigParser
+
+    stored_config = ConfigParser(str(tmp_path / "upstream"))
+    stored_config.config["webui"]["theme"] = {
+        "type": "modern;pyplex",
+        "desc": "Theme",
+        "value": "pyplex",
+    }
+    stored_config.config["webui"]["port"]["value"] = 8123
+    stored_config.save()
+
+    config = ConfigParser(str(tmp_path / "upstream"))
+
+    assert "theme" not in config.config["webui"]
+    assert config.get("webui", "port") == 8123
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/json/status",
+        "/web/js/base.js",
+        "/pathchooser/",
+        "/filechooser/",
+        "/filemanager",
+        "/qr-redirector",
+        "/web/_themes/modern/css/base.css",
+    ],
+)
+def test_old_ui_routes_are_gone(user_client, path):
+    response = user_client.get(path)
+
+    assert response.status_code == 404
+
+
+def test_login_page_uses_nova_assets(anonymous_client):
     response = anonymous_client.get("/login")
     html = response.get_data(as_text=True)
 
@@ -22,14 +120,14 @@ def test_login_page_uses_nova_assets(nova_theme, anonymous_client):
     assert 'name="password"' in html
 
 
-def test_login_page_hides_navigation_for_anonymous_users(nova_theme, anonymous_client):
+def test_login_page_hides_navigation_for_anonymous_users(anonymous_client):
     html = anonymous_client.get("/login").get_data(as_text=True)
 
     assert 'class="site-nav"' not in html
     assert 'id="status"' not in html
 
 
-def test_failed_login_shows_error(nova_theme, anonymous_client):
+def test_failed_login_shows_error(anonymous_client):
     response = anonymous_client.post(
         "/login", data={"username": USERNAME, "password": "wrong password"}
     )
@@ -39,7 +137,7 @@ def test_failed_login_shows_error(nova_theme, anonymous_client):
     assert "notice-error" in html
 
 
-def test_static_files_are_served(nova_theme, anonymous_client):
+def test_static_files_are_served(anonymous_client):
     for path in (
         "css/app.css",
         "js/app.js",
@@ -50,7 +148,7 @@ def test_static_files_are_served(nova_theme, anonymous_client):
         assert response.status_code == 200, path
 
 
-def test_dashboard_renders_layout_and_polling_fragments(nova_theme, user_client):
+def test_dashboard_renders_layout_and_polling_fragments(user_client):
     response = user_client.get("/dashboard")
     html = response.get_data(as_text=True)
 
@@ -59,27 +157,68 @@ def test_dashboard_renders_layout_and_polling_fragments(nova_theme, user_client)
     assert 'href="/dashboard" aria-current="page"' in html
     assert 'hx-get="/fragments/status"' in html
     assert 'hx-get="/fragments/downloads"' in html
-    assert "X-CSRFToken" in html
+    assert 'name="csrf-token"' in html
     assert "bootstrap" not in html.lower()
 
 
-def test_page_missing_in_nova_is_rendered_by_fallback_theme(nova_theme, user_client):
-    response = user_client.get("/pathchooser/")
-    html = response.get_data(as_text=True)
+def test_layout_has_skip_link_and_labelled_dialogs(user_client):
+    html = user_client.get("/dashboard").get_data(as_text=True)
+
+    body = html[html.index("<body") :]
+    assert body.index('class="skip-link" href="#main"') < body.index("<header")
+    assert '<main id="main" class="site-main" tabindex="-1">' in html
+    assert (
+        '<dialog id="add-package" class="dialog" aria-labelledby="add-package-title">'
+        in html
+    )
+    assert '<h2 id="add-package-title">' in html
+    assert 'aria-labelledby="captcha-title"' in html
+
+
+def test_layout_links_app_icons(anonymous_client):
+    html = anonymous_client.get("/login").get_data(as_text=True)
+
+    assert (
+        '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">'
+        in html
+    )
+    assert (
+        '<meta name="theme-color" content="#1a202a" media="(prefers-color-scheme: dark)">'
+        in html
+    )
+    assert '<link rel="manifest" href="/manifest.json">' in html
+    touch_icon = re.search(r'<link rel="apple-touch-icon" href="([^"]+)">', html).group(
+        1
+    )
+    response = anonymous_client.get(touch_icon)
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+
+
+def test_manifest_lists_nova_icons(anonymous_client):
+    response = anonymous_client.get("/manifest.json")
+    manifest = response.get_json(force=True)
 
     assert response.status_code == 200
-    assert 'class="tr-clickable"' in html or 'id="tbody"' in html
-    assert "/web/_themes/nova/" not in html
+    assert response.mimetype == "application/manifest+json"
+    assert manifest["name"] == "pyLoad"
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "/dashboard"
+    assert manifest["scope"] == "/"
+    assert [icon["sizes"] for icon in manifest["icons"]] == [
+        "192x192",
+        "512x512",
+        "512x512",
+    ]
+    assert manifest["icons"][2]["purpose"] == "maskable"
+    for icon in manifest["icons"]:
+        assert icon["src"].startswith("/web/_themes/nova/img/")
+        icon_response = anonymous_client.get(icon["src"])
+        assert icon_response.status_code == 200
+        assert icon_response.mimetype == "image/png"
 
 
-def test_old_theme_script_templates_still_render(nova_theme, user_client):
-    response = user_client.get("/web/js/base.js")
-
-    assert response.status_code == 200
-    assert "/json/status" in response.get_data(as_text=True)
-
-
-def test_status_fragment(nova_theme, user_client):
+def test_status_fragment(user_client):
     response = user_client.get("/fragments/status")
     html = response.get_data(as_text=True)
 
@@ -87,9 +226,11 @@ def test_status_fragment(nova_theme, user_client):
     assert html.lstrip().startswith('<section id="status"')
     assert 'hx-swap="morph:outerHTML"' in html
     assert "<html" not in html
+    assert '<span class="visually-hidden"> Active</span>' in html
+    assert '<span class="visually-hidden"> Total</span>' in html
 
 
-def test_downloads_fragment_shows_empty_state(nova_theme, user_client):
+def test_downloads_fragment_shows_empty_state(user_client):
     response = user_client.get("/fragments/downloads")
     html = response.get_data(as_text=True)
 
@@ -108,14 +249,14 @@ def test_downloads_fragment_shows_empty_state(nova_theme, user_client):
         "/fragments/captcha",
     ],
 )
-def test_fragments_send_anonymous_users_to_login(nova_theme, anonymous_client, path):
+def test_fragments_send_anonymous_users_to_login(anonymous_client, path):
     response = anonymous_client.get(path)
 
     assert response.status_code == 401
     assert response.headers["HX-Redirect"] == "/login"
 
 
-def test_error_page(nova_theme, user_client):
+def test_error_page(user_client):
     response = user_client.get("/this-page-does-not-exist")
     html = response.get_data(as_text=True)
 
@@ -124,7 +265,7 @@ def test_error_page(nova_theme, user_client):
     assert "Error 404" in html
 
 
-def test_logout_page(nova_theme, app):
+def test_logout_page(app):
     app.config.update({"WTF_CSRF_ENABLED": False})
     client = app.test_client()
     client.post("/login", data={"username": USERNAME, "password": PASSWORD})
@@ -137,15 +278,8 @@ def test_logout_page(nova_theme, app):
     assert client.get("/fragments/status").status_code == 401
 
 
-def test_modern_theme_is_unchanged(anonymous_client):
-    html = anonymous_client.get("/login").get_data(as_text=True)
-
-    assert "/web/_themes/modern/vendor/Bootstrap/css/bootstrap.min.css" in html
-    assert "/web/_themes/nova/" not in html
-
-
 def test_downloads_fragment_lists_active_downloads(
-    nova_theme, user_client, pyload_core, monkeypatch
+    user_client, pyload_core, monkeypatch
 ):
     from pyload.core.datatypes.data import DownloadInfo
     from pyload.core.datatypes.enums import DownloadStatus
@@ -174,13 +308,14 @@ def test_downloads_fragment_lists_active_downloads(
     html = user_client.get("/fragments/downloads").get_data(as_text=True)
 
     assert "Ünïcode &lt;file&gt;.zip" in html
-    assert '<progress class="download-progress" max="100" value="75">' in html
+    assert '<progress class="download-progress" max="100" value="75"' in html
+    assert 'aria-label="Progress: Ünïcode &lt;file&gt;.zip"' in html
     assert "2.00 KiB/s" in html
     assert "My package" in html
     assert 'class="empty"' not in html
 
 
-def test_pause_and_resume(nova_theme, user_client, pyload_core):
+def test_pause_and_resume(user_client, pyload_core):
     html = user_client.post("/fragments/server/pause").get_data(as_text=True)
 
     assert pyload_core.thread_manager.pause is True
@@ -198,9 +333,7 @@ def test_pause_and_resume(nova_theme, user_client, pyload_core):
     "action, section",
     [("toggle-reconnect", "reconnect"), ("toggle-proxy", "proxy")],
 )
-def test_toggles_flip_the_setting(
-    nova_theme, user_client, pyload_core, action, section
-):
+def test_toggles_flip_the_setting(user_client, pyload_core, action, section):
     original = pyload_core.config.get(section, "enabled")
 
     user_client.post(f"/fragments/server/{action}")
@@ -210,7 +343,7 @@ def test_toggles_flip_the_setting(
     assert pyload_core.config.get(section, "enabled") is original
 
 
-def test_stop_calls_the_api(nova_theme, user_client, pyload_core, monkeypatch):
+def test_stop_calls_the_api(user_client, pyload_core, monkeypatch):
     calls = []
     monkeypatch.setattr(
         pyload_core.api, "stop_all_downloads", lambda: calls.append("stop")
@@ -222,17 +355,15 @@ def test_stop_calls_the_api(nova_theme, user_client, pyload_core, monkeypatch):
     assert calls == ["stop"]
 
 
-def test_unknown_server_action_is_not_found(nova_theme, user_client):
+def test_unknown_server_action_is_not_found(user_client):
     assert user_client.post("/fragments/server/shutdown").status_code == 404
 
 
-def test_server_actions_reject_get(nova_theme, user_client):
+def test_server_actions_reject_get(user_client):
     assert user_client.get("/fragments/server/pause").status_code == 405
 
 
-def test_abort_download_calls_the_api(
-    nova_theme, user_client, pyload_core, monkeypatch
-):
+def test_abort_download_calls_the_api(user_client, pyload_core, monkeypatch):
     aborted = []
     monkeypatch.setattr(pyload_core.api, "stop_downloads", aborted.append)
 
@@ -258,14 +389,14 @@ def test_abort_download_calls_the_api(
         "/fragments/captcha",
     ],
 )
-def test_actions_send_anonymous_users_to_login(nova_theme, anonymous_client, path):
+def test_actions_send_anonymous_users_to_login(anonymous_client, path):
     response = anonymous_client.post(path)
 
     assert response.status_code == 401
     assert response.headers["HX-Redirect"] == "/login"
 
 
-def test_actions_require_their_permission(nova_theme, list_only_client):
+def test_actions_require_their_permission(list_only_client):
     client = list_only_client
 
     assert client.get("/fragments/status").status_code == 200
@@ -285,7 +416,7 @@ def test_actions_require_their_permission(nova_theme, list_only_client):
     assert 'id="add-package"' not in html
 
 
-def test_dashboard_contains_add_package_dialog(nova_theme, user_client):
+def test_dashboard_contains_add_package_dialog(user_client):
     html = user_client.get("/dashboard").get_data(as_text=True)
 
     assert 'data-open-dialog="add-package"' in html
@@ -299,7 +430,7 @@ def _packages_named(pyload_core, name):
     return [package for package in packages if package.name == name]
 
 
-def test_add_package_to_queue(nova_theme, user_client, pyload_core):
+def test_add_package_to_queue(user_client, pyload_core):
     name = "nova add package test"
     response = user_client.post(
         "/fragments/packages",
@@ -331,7 +462,7 @@ def test_add_package_to_queue(nova_theme, user_client, pyload_core):
         )
 
 
-def test_add_package_to_collector(nova_theme, user_client, pyload_core):
+def test_add_package_to_collector(user_client, pyload_core):
     name = "nova collector test"
     user_client.post(
         "/fragments/packages",
@@ -350,9 +481,7 @@ def test_add_package_to_collector(nova_theme, user_client, pyload_core):
         )
 
 
-def test_add_package_with_container_uses_file_name(
-    nova_theme, user_client, pyload_core
-):
+def test_add_package_with_container_uses_file_name(user_client, pyload_core):
     filename = "nova_container_test.dlc"
     response = user_client.post(
         "/fragments/packages",
@@ -366,6 +495,7 @@ def test_add_package_with_container_uses_file_name(
     try:
         assert response.status_code == 200
         assert "HX-Trigger" in response.headers
+        assert response.headers["HX-Reswap"] == "outerHTML"
 
         (package,) = _packages_named(pyload_core, filename)
         (link,) = pyload_core.api.get_package_data(package.pid).links
@@ -378,6 +508,43 @@ def test_add_package_with_container_uses_file_name(
 
 
 @pytest.mark.parametrize(
+    "filename, stored_name",
+    [
+        ("файл.dlc", r"upload-[0-9a-f]{8}\.dlc"),
+        ("日本語", r"upload-[0-9a-f]{8}"),
+        ("..", r"upload-[0-9a-f]{8}"),
+        ("my links.final.dlc", r"my_links\.final\.dlc"),
+    ],
+)
+def test_container_with_unusual_name_is_stored_safely(
+    user_client, pyload_core, filename, stored_name
+):
+    response = user_client.post(
+        "/fragments/packages",
+        data={"container": (io.BytesIO(b"not a real container"), filename)},
+        content_type="multipart/form-data",
+    )
+    try:
+        assert response.status_code == 200
+
+        (package,) = _packages_named(pyload_core, filename)
+        (link,) = pyload_core.api.get_package_data(package.pid).links
+        assert re.fullmatch(stored_name, os.path.basename(link.url))
+        assert os.path.dirname(link.url).endswith("upload")
+        assert os.path.isfile(link.url)
+    finally:
+        pyload_core.api.delete_packages(
+            [p.pid for p in _packages_named(pyload_core, filename)]
+        )
+
+
+def test_add_package_validation_error_keeps_morphing_the_form(user_client):
+    response = user_client.post("/fragments/packages", data={"name": "no links"})
+
+    assert "HX-Reswap" not in response.headers
+
+
+@pytest.mark.parametrize(
     "data, kept_value",
     [
         ({"name": "only a name", "links": ""}, "only a name"),
@@ -387,9 +554,7 @@ def test_add_package_with_container_uses_file_name(
         ),
     ],
 )
-def test_add_package_validation_keeps_input(
-    nova_theme, user_client, pyload_core, data, kept_value
-):
+def test_add_package_validation_keeps_input(user_client, pyload_core, data, kept_value):
     before = len(pyload_core.api.get_queue())
 
     response = user_client.post("/fragments/packages", data=data)
@@ -402,20 +567,66 @@ def test_add_package_validation_keeps_input(
     assert len(pyload_core.api.get_queue()) == before
 
 
-def test_post_needs_csrf_token_from_page(nova_theme, app, user_client):
-    app.config.update({"WTF_CSRF_ENABLED": True})
-    try:
-        html = user_client.get("/dashboard").get_data(as_text=True)
-        token = re.search(r'name="csrf-token" content="([^"]+)"', html).group(1)
-        assert f'"X-CSRFToken": "{token}"' in html
+def _page_csrf_token(client):
+    html = client.get("/dashboard").get_data(as_text=True)
+    return re.search(r'name="csrf-token" content="([^"]+)"', html).group(1)
 
-        assert user_client.post("/fragments/server/resume").status_code == 400
-        response = user_client.post(
-            "/fragments/server/resume", headers={"X-CSRFToken": token}
-        )
-        assert response.status_code == 200
-    finally:
-        app.config.update({"WTF_CSRF_ENABLED": False})
+
+@pytest.fixture
+def csrf_protected(app):
+    app.config.update({"WTF_CSRF_ENABLED": True})
+    yield
+    app.config.update({"WTF_CSRF_ENABLED": False})
+
+
+def test_post_needs_csrf_token_from_page(user_client, csrf_protected):
+    token = _page_csrf_token(user_client)
+
+    assert user_client.post("/fragments/server/resume").status_code == 400
+    response = user_client.post(
+        "/fragments/server/resume", headers={"X-CSRFToken": token}
+    )
+    assert response.status_code == 200
+
+
+def test_csrf_token_does_not_expire_while_the_page_stays_open(
+    user_client, csrf_protected, monkeypatch
+):
+    from itsdangerous import TimestampSigner
+
+    token = _page_csrf_token(user_client)
+    two_hours_later = int(time.time()) + 7200
+    monkeypatch.setattr(TimestampSigner, "get_timestamp", lambda self: two_hours_later)
+
+    response = user_client.post(
+        "/fragments/server/resume", headers={"X-CSRFToken": token}
+    )
+    assert response.status_code == 200
+
+
+def test_fragments_hand_out_a_token_that_survives_a_new_secret_key(
+    app, user_client, csrf_protected, monkeypatch
+):
+    token = _page_csrf_token(user_client)
+    monkeypatch.setitem(app.config, "SECRET_KEY", "secret key after a restart")
+
+    rejected = user_client.post(
+        "/fragments/server/resume", headers={"X-CSRFToken": token}
+    )
+    assert rejected.status_code == 400
+
+    fresh_token = user_client.get("/fragments/status").headers["X-CSRFToken"]
+    response = user_client.post(
+        "/fragments/server/resume", headers={"X-CSRFToken": fresh_token}
+    )
+    assert response.status_code == 200
+
+
+def test_anonymous_fragment_response_carries_no_csrf_token(anonymous_client):
+    response = anonymous_client.get("/fragments/status")
+
+    assert response.status_code == 401
+    assert "X-CSRFToken" not in response.headers
 
 
 COLLECTOR = "/fragments/packages/collector"
@@ -466,7 +677,7 @@ def _record_calls(monkeypatch, api, method_name):
 @pytest.mark.parametrize(
     "path, destination", [("/queue", "queue"), ("/collector", "collector")]
 )
-def test_package_pages_use_nova(nova_theme, user_client, path, destination):
+def test_package_pages_use_nova(user_client, path, destination):
     response = user_client.get(path)
     html = response.get_data(as_text=True)
 
@@ -478,9 +689,7 @@ def test_package_pages_use_nova(nova_theme, user_client, path, destination):
     assert '<dialog id="edit-package"' in html
 
 
-def test_empty_queue_shows_empty_state(
-    nova_theme, user_client, pyload_core, monkeypatch
-):
+def test_empty_queue_shows_empty_state(user_client, pyload_core, monkeypatch):
     monkeypatch.setattr(pyload_core.api, "get_queue", lambda: [])
 
     html = user_client.get("/fragments/packages/queue").get_data(as_text=True)
@@ -490,7 +699,7 @@ def test_empty_queue_shows_empty_state(
     assert "data-select-all" not in html
 
 
-def test_packages_are_listed_collapsed(nova_theme, user_client, package_id):
+def test_packages_are_listed_collapsed(user_client, package_id):
     html = user_client.get("/collector").get_data(as_text=True)
 
     assert f'id="package-{package_id}"' in html
@@ -501,9 +710,7 @@ def test_packages_are_listed_collapsed(nova_theme, user_client, package_id):
     assert 'class="link"' not in html
 
 
-def test_toggle_expands_and_collapses_a_package(
-    nova_theme, user_client, pyload_core, package_id
-):
+def test_toggle_expands_and_collapses_a_package(user_client, pyload_core, package_id):
     html = user_client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
         as_text=True
     )
@@ -525,7 +732,7 @@ def test_toggle_expands_and_collapses_a_package(
 
 
 def test_refresh_keeps_expanded_and_selected_packages(
-    nova_theme, user_client, add_collector_package
+    user_client, add_collector_package
 ):
     first = add_collector_package("nova first")
     second = add_collector_package("nova second")
@@ -546,7 +753,7 @@ def test_refresh_keeps_expanded_and_selected_packages(
     [("restart", "restart_packages"), ("recheck", "recheck_packages")],
 )
 def test_package_action_calls_the_api(
-    nova_theme, user_client, pyload_core, monkeypatch, package_id, action, method_name
+    user_client, pyload_core, monkeypatch, package_id, action, method_name
 ):
     calls = _record_calls(monkeypatch, pyload_core.api, method_name)
 
@@ -563,7 +770,7 @@ def test_package_action_calls_the_api(
 
 
 def test_bulk_action_uses_selection_and_clears_it(
-    nova_theme, user_client, pyload_core, monkeypatch, add_collector_package
+    user_client, pyload_core, monkeypatch, add_collector_package
 ):
     first = add_collector_package("nova first")
     second = add_collector_package("nova second")
@@ -581,7 +788,22 @@ def test_bulk_action_uses_selection_and_clears_it(
     )
 
 
-def test_move_package_to_queue(nova_theme, user_client, pyload_core, package_id):
+def test_bulk_action_without_selection_only_gives_a_hint(
+    user_client, pyload_core, monkeypatch, add_collector_package
+):
+    add_collector_package("nova unselected")
+    calls = _record_calls(monkeypatch, pyload_core.api, "delete_packages")
+
+    response = user_client.post(f"{COLLECTOR}/delete")
+
+    assert response.status_code == 200
+    assert calls == []
+    message = json.loads(response.headers["HX-Trigger"])["showToast"]["message"]
+    assert message == "Select at least one package first."
+    assert user_client.post(f"{COLLECTOR}/explode").status_code == 404
+
+
+def test_move_package_to_queue(user_client, pyload_core, package_id):
     html = user_client.post(f"{COLLECTOR}/{package_id}/move").get_data(as_text=True)
 
     assert f'id="package-{package_id}"' not in html
@@ -596,7 +818,7 @@ def test_move_package_to_queue(nova_theme, user_client, pyload_core, package_id)
     assert package_id in _collector_ids(pyload_core)
 
 
-def test_delete_packages(nova_theme, user_client, pyload_core, add_collector_package):
+def test_delete_packages(user_client, pyload_core, add_collector_package):
     first = add_collector_package("nova first")
     second = add_collector_package("nova second")
     third = add_collector_package("nova third")
@@ -612,7 +834,7 @@ def test_delete_packages(nova_theme, user_client, pyload_core, add_collector_pac
     assert f'id="package-{second}"' not in html
 
 
-def test_reorder_packages(nova_theme, user_client, pyload_core, add_collector_package):
+def test_reorder_packages(user_client, pyload_core, add_collector_package):
     first = add_collector_package("nova first")
     second = add_collector_package("nova second")
     third = add_collector_package("nova third")
@@ -634,13 +856,13 @@ def test_reorder_packages(nova_theme, user_client, pyload_core, add_collector_pa
 
 
 @pytest.mark.parametrize("data", [{}, {"position": "top"}, {"position": "-1"}])
-def test_reorder_needs_a_position(nova_theme, user_client, package_id, data):
+def test_reorder_needs_a_position(user_client, package_id, data):
     response = user_client.post(f"{COLLECTOR}/{package_id}/order", data=data)
 
     assert response.status_code == 400
 
 
-def test_reverse_links(nova_theme, user_client, pyload_core, package_id):
+def test_reverse_links(user_client, pyload_core, package_id):
     before = _link_ids(pyload_core, package_id)
 
     response = user_client.post(f"{COLLECTOR}/{package_id}/reverse")
@@ -649,7 +871,7 @@ def test_reverse_links(nova_theme, user_client, pyload_core, package_id):
     assert _link_ids(pyload_core, package_id) == before[::-1]
 
 
-def test_file_actions(nova_theme, user_client, pyload_core, monkeypatch, package_id):
+def test_file_actions(user_client, pyload_core, monkeypatch, package_id):
     first, second, third = _link_ids(pyload_core, package_id)
 
     html = user_client.post(
@@ -675,7 +897,7 @@ def test_file_actions(nova_theme, user_client, pyload_core, monkeypatch, package
     [("delete-finished", "delete_finished"), ("restart-failed", "restart_failed")],
 )
 def test_list_actions_call_the_api(
-    nova_theme, user_client, pyload_core, monkeypatch, action, method_name
+    user_client, pyload_core, monkeypatch, action, method_name
 ):
     calls = _record_calls(monkeypatch, pyload_core.api, method_name)
 
@@ -686,7 +908,7 @@ def test_list_actions_call_the_api(
     assert "showToast" in json.loads(response.headers["HX-Trigger"])
 
 
-def test_edit_package(nova_theme, user_client, pyload_core, package_id):
+def test_edit_package(user_client, pyload_core, package_id):
     path = f"/fragments/packages/{package_id}/edit"
 
     response = user_client.get(path)
@@ -716,7 +938,7 @@ def test_edit_package(nova_theme, user_client, pyload_core, package_id):
     assert package.password == "pw"
 
 
-def test_extract_is_hidden_without_the_addon(nova_theme, user_client, package_id):
+def test_extract_is_hidden_without_the_addon(user_client, package_id):
     html = user_client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
         as_text=True
     )
@@ -736,13 +958,11 @@ def test_extract_is_hidden_without_the_addon(nova_theme, user_client, package_id
         ("get", "/fragments/packages/987654/edit"),
     ],
 )
-def test_unknown_package_routes_are_not_found(nova_theme, user_client, method, path):
+def test_unknown_package_routes_are_not_found(user_client, method, path):
     assert getattr(user_client, method)(path).status_code == 404
 
 
-def test_package_actions_require_their_permission(
-    nova_theme, list_only_client, package_id
-):
+def test_package_actions_require_their_permission(list_only_client, package_id):
     client = list_only_client
 
     html = client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
@@ -793,7 +1013,7 @@ def _after_settle(response):
     return json.loads(response.headers["HX-Trigger-After-Settle"])
 
 
-def test_layout_contains_captcha_dialog(nova_theme, user_client):
+def test_layout_contains_captcha_dialog(user_client):
     html = user_client.get("/dashboard").get_data(as_text=True)
 
     assert '<dialog id="captcha"' in html
@@ -801,7 +1021,7 @@ def test_layout_contains_captcha_dialog(nova_theme, user_client):
     assert 'id="captcha-waiting"' not in html
 
 
-def test_status_bar_offers_waiting_captcha(nova_theme, user_client, add_captcha):
+def test_status_bar_offers_waiting_captcha(user_client, add_captcha):
     add_captcha()
 
     html = user_client.get("/fragments/status").get_data(as_text=True)
@@ -811,7 +1031,7 @@ def test_status_bar_offers_waiting_captcha(nova_theme, user_client, add_captcha)
     assert 'hx-target="#captcha"' in html
 
 
-def test_textual_captcha(nova_theme, user_client, pyload_core, add_captcha):
+def test_textual_captcha(user_client, pyload_core, add_captcha):
     task = add_captcha()
 
     response = user_client.get("/fragments/captcha")
@@ -836,7 +1056,7 @@ def test_textual_captcha(nova_theme, user_client, pyload_core, add_captcha):
     assert response.get_data(as_text=True) == ""
 
 
-def test_positional_captcha(nova_theme, user_client, add_captcha):
+def test_positional_captcha(user_client, add_captcha):
     task = add_captcha("positional")
 
     html = user_client.get("/fragments/captcha").get_data(as_text=True)
@@ -849,7 +1069,7 @@ def test_positional_captcha(nova_theme, user_client, add_captcha):
 
 
 @pytest.mark.parametrize("result_type", ["interactive", "invisible"])
-def test_browser_captcha(nova_theme, user_client, add_captcha, result_type):
+def test_browser_captcha(user_client, add_captcha, result_type):
     params = {
         "url": "https://hoster.example/file?a=1&b=2",
         "sitekey": 'it\'s <a> "key"',
@@ -872,9 +1092,7 @@ def test_browser_captcha(nova_theme, user_client, add_captcha, result_type):
 
 
 @pytest.mark.parametrize("url", ["javascript:alert(1)", "//hoster.example/x", ""])
-def test_browser_captcha_only_frames_http_urls(
-    nova_theme, user_client, add_captcha, url
-):
+def test_browser_captcha_only_frames_http_urls(user_client, add_captcha, url):
     add_captcha("interactive", url=url)
 
     html = user_client.get("/fragments/captcha").get_data(as_text=True)
@@ -883,7 +1101,7 @@ def test_browser_captcha_only_frames_http_urls(
     assert 'class="captcha-note"' in html
 
 
-def test_captcha_without_task_closes_dialog(nova_theme, user_client):
+def test_captcha_without_task_closes_dialog(user_client):
     response = user_client.get("/fragments/captcha")
 
     assert response.get_data(as_text=True) == ""
@@ -892,7 +1110,7 @@ def test_captcha_without_task_closes_dialog(nova_theme, user_client):
     }
 
 
-def test_captcha_poll(nova_theme, user_client, pyload_core, add_captcha):
+def test_captcha_poll(user_client, pyload_core, add_captcha):
     first = add_captcha()
     path = f"/fragments/captcha?current={first.id}"
 
@@ -911,7 +1129,7 @@ def test_captcha_poll(nova_theme, user_client, pyload_core, add_captcha):
     assert f'name="task_id" value="{second.id}"' in response.get_data(as_text=True)
 
 
-def test_next_captcha_follows_a_solved_one(nova_theme, user_client, add_captcha):
+def test_next_captcha_follows_a_solved_one(user_client, add_captcha):
     first = add_captcha()
     second = add_captcha("positional")
 
@@ -924,7 +1142,7 @@ def test_next_captcha_follows_a_solved_one(nova_theme, user_client, add_captcha)
     assert f'name="task_id" value="{second.id}"' in response.get_data(as_text=True)
 
 
-def test_empty_captcha_result_is_not_submitted(nova_theme, user_client, add_captcha):
+def test_empty_captcha_result_is_not_submitted(user_client, add_captcha):
     task = add_captcha()
 
     response = user_client.post(
@@ -938,7 +1156,7 @@ def test_empty_captcha_result_is_not_submitted(nova_theme, user_client, add_capt
     )
 
 
-def test_captcha_needs_status_permission(nova_theme, list_only_client, add_captcha):
+def test_captcha_needs_status_permission(list_only_client, add_captcha):
     client = list_only_client
     task = add_captcha()
 

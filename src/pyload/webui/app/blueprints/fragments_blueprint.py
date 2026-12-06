@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 from collections.abc import Callable
 from functools import wraps
 from operator import attrgetter
@@ -8,6 +9,7 @@ from typing import NamedTuple
 import flask
 from flask_babelplus import gettext as _
 from flask_babelplus import lazy_gettext as _l
+from flask_wtf.csrf import generate_csrf
 from werkzeug.utils import secure_filename
 
 from pyload.core.datatypes.enums import Destination
@@ -40,6 +42,9 @@ SERVER_ACTION_MESSAGES = {
 
 DESTINATIONS = {"queue": Destination.QUEUE, "collector": Destination.COLLECTOR}
 
+CSRF_HEADER = "X-CSRFToken"
+REPLACE_WITHOUT_MORPHING = "outerHTML"
+
 
 def has_permission(perm):
     return bool(parse_permissions(flask.session).get(perm))
@@ -64,6 +69,15 @@ def fragment(perm):
         return wrapper
 
     return decorator
+
+
+def send_fresh_csrf_token(response):
+    if is_authenticated(flask.session):
+        response.headers[CSRF_HEADER] = generate_csrf()
+    return response
+
+
+bp.after_request(send_fresh_csrf_token)
 
 
 def with_events(body, **events):
@@ -131,10 +145,17 @@ def abort_download(file_id):
     return render_downloads()
 
 
+def container_filename(original):
+    stem, extension = os.path.splitext(original)
+    safe_stem = secure_filename(stem) or f"upload-{secrets.token_hex(4)}"
+    safe_extension = secure_filename(extension)
+    return f"{safe_stem}.{safe_extension}" if safe_extension else safe_stem
+
+
 def save_container(file):
     upload_path = os.path.join(pyload_api().get_cachedir(), "upload")
     os.makedirs(upload_path, exist_ok=True)
-    file_path = fs.safejoin(upload_path, secure_filename(file.filename))
+    file_path = fs.safejoin(upload_path, container_filename(file.filename))
     file.save(file_path)
     return file_path
 
@@ -171,12 +192,14 @@ def add_package():
     if password:
         api.set_package_data(package_id, {"password": password})
 
-    return with_events(
+    response = with_events(
         render_template("fragments/add_package_form.html", errors=[], values={}),
         closeDialog={"id": "add-package"},
         showToast={"message": _("Package added"), "level": "info"},
         packagesChanged=True,
     )
+    response.headers["HX-Reswap"] = REPLACE_WITHOUT_MORPHING
+    return response
 
 
 class Action(NamedTuple):
@@ -274,13 +297,17 @@ FILE_ACTIONS = {
 }
 
 
-def perform(actions, name, *args):
+def permitted_action(actions, name):
     action = actions.get(name)
     if action is None:
         flask.abort(404)
     if not has_permission(action.perm):
         flask.abort(403)
+    return action
 
+
+def perform(actions, name, *args):
+    action = permitted_action(actions, name)
     action.run(pyload_api(), *args)
     return action.message
 
@@ -331,6 +358,10 @@ def packages_action(destination, action):
         return packages_response(destination, perform(LIST_ACTIONS, action))
 
     package_ids = sorted(requested_ids("selected"))
+    if not package_ids:
+        permitted_action(PACKAGE_ACTIONS, action)
+        return packages_response(destination, _("Select at least one package first."))
+
     message = perform(PACKAGE_ACTIONS, action, package_ids, destination)
     return packages_response(destination, message, keep_selection=False)
 

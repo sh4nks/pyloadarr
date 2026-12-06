@@ -1,6 +1,6 @@
 <form id="accounts-form" autocomplete="off"
   hx-post="{{ url_for('settings_fragments.update_accounts') }}"
-  hx-target="#accounts" hx-swap="innerHTML"
+  hx-target="#accounts" hx-swap="morph:innerHTML"
   hx-disabled-elt="find button[type='submit']">
   <div class="toolbar">
     <button type="button" id="account-add" class="button button-small button-primary"
@@ -15,15 +15,15 @@
     <table class="table">
       <thead>
         <tr>
-          <th>{{ _('Plugin') }}</th>
-          <th>{{ _('Name') }}</th>
-          <th>{{ _('Status') }}</th>
-          <th>{{ _('Valid until') }}</th>
-          <th>{{ _('Traffic left') }}</th>
-          <th>{{ _('New password') }}</th>
-          <th>{{ _('Time') }}</th>
-          <th>{{ _('Max Parallel') }}</th>
-          <th></th>
+          <th scope="col">{{ _('Plugin') }}</th>
+          <th scope="col">{{ _('Name') }}</th>
+          <th scope="col">{{ _('Status') }}</th>
+          <th scope="col">{{ _('Valid until') }}</th>
+          <th scope="col">{{ _('Traffic left') }}</th>
+          <th scope="col">{{ _('New password') }}</th>
+          <th scope="col">{{ _('Time') }}</th>
+          <th scope="col">{{ _('Max Parallel') }}</th>
+          <th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th>
         </tr>
       </thead>
       <tbody>
@@ -48,7 +48,8 @@
             <button type="button" class="button button-small button-danger"
               hx-post="{{ url_for('settings_fragments.delete_account') }}"
               hx-vals='{{ {"delete_type": account.type, "delete_login": account.login}|tojson }}'
-              hx-confirm="{{ _('Delete this account?') }}">{{ _('Delete') }}</button>
+              hx-confirm="{{ _('Delete this account?') }}"
+              aria-label="{{ _('Delete') }}: {{ account.type }} {{ account.login }}">{{ _('Delete') }}</button>
           </td>
         </tr>
         {% endfor %}
@@ -56,7 +57,7 @@
     </table>
   </div>
   <div class="dialog-actions">
-    <button type="submit" class="button button-primary">{{ _('Save') }}</button>
+    <button type="submit" id="accounts-submit" class="button button-primary">{{ _('Save') }}</button>
   </div>
   {% else %}
   <p class="empty">{{ _('No accounts yet') }}</p>

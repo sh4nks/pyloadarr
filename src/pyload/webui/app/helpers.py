@@ -145,35 +145,15 @@ def clear_all_user_sessions(username):
     return sessions_cleared
 
 
-def current_theme_id():
-    api = flask.current_app.config["PYLOAD_API"]
-    return api.get_config_value("webui", "theme").lower()
+THEME_ID = "nova"
 
 
-#: tries to serve the file from the static directory of the current theme otherwise fallback to builtin one
 def static_file_url(filename):
-    themeid = current_theme_id()
-    try:
-        url = flask_themes2.static_file_url(themeid, filename)
-    except KeyError:
-        url = flask.url_for("static", filename=filename)
-    return url
+    return flask_themes2.static_file_url(THEME_ID, filename)
 
 
-def theme_template(filename):
-    return flask.url_for("app.web", filename=filename)
-
-
-FALLBACK_THEME_ID = "modern"
-
-
-#: pages the current theme does not provide are rendered completely by the fallback theme
 def render_template(template, **context):
-    themeid = current_theme_id()
-    theme_template_name = flask_themes2.get_theme_template_name(themeid, template)
-    if not flask_themes2.template_exists(theme_template_name):
-        themeid = FALLBACK_THEME_ID
-    return flask_themes2.render_theme_template(themeid, template, **context)
+    return flask_themes2.render_theme_template(THEME_ID, template, **context)
 
 
 def parse_permissions(session=flask.session):

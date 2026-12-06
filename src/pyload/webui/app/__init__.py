@@ -153,7 +153,7 @@ class App:
         app.logger = pycore.log.getChild("webui")
 
     def __new__(cls, pycore, develop=False, path_prefix=None):
-        app = flask.Flask(__name__)
+        app = flask.Flask(__name__, static_url_path=f"{path_prefix or ''}/static")
 
         cls._configure_logging(app, pycore)
         cls._configure_api(app, pycore)

@@ -8,7 +8,7 @@
   {% for listed_user in users %}
   <form id="user-{{ listed_user.id }}" class="card user-card"
     hx-post="{{ url_for('settings_fragments.set_user_permissions', user_id=listed_user.id) }}"
-    hx-target="#users" hx-swap="innerHTML">
+    hx-target="#users" hx-swap="morph:innerHTML">
     <h2>{{ listed_user.name }}</h2>
 
     <label class="check-field">

@@ -37,6 +37,37 @@ document.body.addEventListener("htmx:sendError", () => {
   showToast(toasts.dataset.offlineMessage, "error");
 });
 
+const CSRF_HEADER = "X-CSRFToken";
+
+let csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+
+document.body.addEventListener("htmx:configRequest", (event) => {
+  event.detail.headers[CSRF_HEADER] = csrfToken;
+});
+
+document.body.addEventListener("htmx:afterRequest", (event) => {
+  csrfToken = event.detail.xhr.getResponseHeader(CSRF_HEADER) ?? csrfToken;
+});
+
+const focusBeforeRequest = new WeakMap();
+
+document.body.addEventListener("htmx:beforeRequest", (event) => {
+  focusBeforeRequest.set(event.detail.xhr, document.activeElement);
+});
+
+function sameElementAfterSwap(element) {
+  if (!element || element.isConnected) {
+    return element;
+  }
+  return element.id ? document.getElementById(element.id) : null;
+}
+
+document.body.addEventListener("htmx:afterSettle", (event) => {
+  if (document.activeElement === document.body) {
+    sameElementAfterSwap(focusBeforeRequest.get(event.detail.xhr))?.focus();
+  }
+});
+
 function openDialog(id) {
   const dialog = document.getElementById(id);
   if (dialog.open) {

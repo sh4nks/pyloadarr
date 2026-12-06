@@ -3,7 +3,7 @@
   "identifier": "nova",
   "name": "nova",
   "author": "",
-  "description": "",
+  "description": "Server-rendered theme built on htmx",
   "license": "",
   "version": "0.1.0"
 }

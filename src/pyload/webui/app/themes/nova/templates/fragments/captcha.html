@@ -10,7 +10,7 @@
   <form id="captcha-form" class="dialog-form" autocomplete="off"
     hx-post="{{ url_for('fragments.solve_captcha') }}"
     hx-disabled-elt="find button[type='submit']">
-    <h2>{{ _('Captcha') }}</h2>
+    <h2 id="captcha-title">{{ _('Captcha') }}</h2>
     <p class="hint">{{ task.data.get('plugin', '') }}</p>
     <input type="hidden" name="task_id" value="{{ task.tid }}">
 

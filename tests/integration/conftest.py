@@ -240,14 +240,6 @@ USER_ROLE = 1
 
 
 @pytest.fixture
-def nova_theme(pyload_core):
-    original_theme = pyload_core.config.get("webui", "theme")
-    pyload_core.config.set("webui", "theme", "nova")
-    yield
-    pyload_core.config.set("webui", "theme", original_theme)
-
-
-@pytest.fixture
 def anonymous_client(app):
     app.config.update({"WTF_CSRF_ENABLED": False})
     return app.test_client()
