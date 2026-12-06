@@ -64,11 +64,11 @@ def test_dashboard_renders_layout_and_polling_fragments(nova_theme, user_client)
 
 
 def test_page_missing_in_nova_is_rendered_by_fallback_theme(nova_theme, user_client):
-    response = user_client.get("/logs")
+    response = user_client.get("/pathchooser/")
     html = response.get_data(as_text=True)
 
     assert response.status_code == 200
-    assert "/web/_themes/modern/vendor/Bootstrap/css/bootstrap.min.css" in html
+    assert 'class="tr-clickable"' in html or 'id="tbody"' in html
     assert "/web/_themes/nova/" not in html
 
 

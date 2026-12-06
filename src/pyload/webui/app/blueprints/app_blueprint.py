@@ -421,7 +421,7 @@ def logs(start_line=-1):
     if flask.request.method == "POST":
         try:
             from_form = flask.request.form["from"]
-            fro = datetime.datetime.strptime(from_form, "%Y-%m-%d %H:%M:%S")
+            fro = datetime.datetime.fromisoformat(from_form)
         except Exception:
             pass
 

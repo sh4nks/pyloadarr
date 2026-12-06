@@ -1,0 +1,43 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Files') }} - {{ super() }}{% endblock %}
+
+{% block content %}
+{% macro file_link(name, path) %}
+<li><a class="file" href="{{ url_for('app.get_file', path=path) }}" download>{{ name }}</a></li>
+{% endmacro %}
+
+<h1>{{ _('Files') }}</h1>
+
+{% if files.folder or files.files %}
+<div class="card file-browser">
+  {% for folder in files.folder %}
+  <details class="folder">
+    <summary>
+      <span class="folder-name">{{ folder.name }}</span>
+      <span class="badge">{{ folder.files|length }}</span>
+    </summary>
+    {% if folder.files %}
+    <ul class="file-list">
+      {% for file in folder.files %}
+      {{ file_link(file, folder.path ~ '/' ~ file) }}
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="hint">{{ _('No files in this folder') }}</p>
+    {% endif %}
+  </details>
+  {% endfor %}
+
+  {% if files.files %}
+  <ul class="file-list">
+    {% for file in files.files %}
+    {{ file_link(file, file) }}
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% else %}
+<p class="empty">{{ _('No downloaded files yet') }}</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Logs') }} - {{ super() }}{% endblock %}
+
+{% block content %}
+{% set shown_lines = log|map(attribute='line')|list %}
+{% set follows_newest = 'start_line' not in request.view_args and not request.form.get('from') %}
+{% set options_url = url_for('app.logs', start_line=shown_lines|min) if shown_lines and not follows_newest else url_for('app.logs') %}
+
+<div id="log-view" hx-target="this" hx-select="#log-view" hx-swap="outerHTML">
+  <h1>{{ _('Logs') }}</h1>
+
+  {% if warning %}
+  <p class="notice">{{ _(warning) }}</p>
+  {% endif %}
+
+  <div class="toolbar">
+    <nav class="log-pager" aria-label="{{ _('Log pages') }}">
+      <a class="button button-small" href="{{ url_for('app.logs', start_line=1) }}">{{ _('Oldest') }}</a>
+      {% if perpage %}
+      <a class="button button-small" href="{{ url_for('app.logs', start_line=iprev) }}" rel="prev">{{ _('Older') }}</a>
+      <a class="button button-small" href="{{ url_for('app.logs', start_line=inext) }}" rel="next">{{ _('Newer') }}</a>
+      {% endif %}
+      <a class="button button-small" href="{{ url_for('app.logs') }}">{{ _('Newest') }}</a>
+    </nav>
+
+    {% if shown_lines %}
+    <span class="hint" id="log-range">{{ _('Lines') }} {{ shown_lines|min }}–{{ shown_lines|max }}</span>
+    {% endif %}
+
+    <form id="log-options" class="toolbar-end log-options" hx-post="{{ options_url }}" hx-trigger="change">
+      <label class="check-field">
+        <input type="checkbox" name="reversed" {% if reversed %}checked{% endif %}>
+        {{ _('Reversed') }}
+      </label>
+      <label for="log-perpage">{{ _('Lines per page') }}</label>
+      <select id="log-perpage" name="perpage">
+        {% for value, label in perpage_p %}
+        <option value="{{ value }}" {% if value == perpage %}selected{% endif %}>{{ _('All') if value == 0 else label }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
+
+  {% if log %}
+  <ol class="card log">
+    {% for line in log %}
+    {% if line.level == '?' %}
+    <li class="log-line log-continuation">
+      <span class="log-number">{{ line.line }}</span>
+      <span class="log-message">{{ line.message }}</span>
+    </li>
+    {% else %}
+    <li class="log-line" data-level="{{ line.level }}">
+      <span class="log-number">{{ line.line }}</span>
+      <time class="log-time">{{ line.date }}</time>
+      <span class="log-level">{{ line.level }}</span>
+      <span class="log-source">{{ line.source }}</span>
+      <span class="log-message">{{ line.message }}</span>
+    </li>
+    {% endif %}
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">{{ _('No log entries') }}</p>
+  {% endif %}
+
+  <form id="log-jump" class="log-jump" hx-post="{{ url_for('app.logs') }}">
+    <input type="hidden" name="perpage" value="{{ perpage }}">
+    {% if reversed %}<input type="hidden" name="reversed" value="on">{% endif %}
+    <label for="log-from">{{ _('Jump to time') }}</label>
+    <input type="datetime-local" id="log-from" name="from" step="1" value="{{ from|replace(' ', 'T') }}" required>
+    <button type="submit" class="button">{{ _('Go') }}</button>
+  </form>
+</div>
+{% endblock %}

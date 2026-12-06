@@ -1,0 +1,68 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Information') }} - {{ super() }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>{{ _('Information') }}</h1>
+  <span class="page-actions">
+    <a class="button button-small" href="https://PayPal.Me/nitzo2001/0usd" target="_blank" rel="noopener">{{ _('Donate') }}</a>
+  </span>
+</div>
+
+<div class="info-grid">
+  <section class="card">
+    <h2>{{ _('pyLoad') }}</h2>
+    <dl class="facts">
+      <dt>{{ _('Version:') }}</dt>
+      <dd>{{ version }}</dd>
+      <dt>{{ _('Installation Folder:') }}</dt>
+      <dd>{{ folder }}</dd>
+      <dt>{{ _('Config Folder:') }}</dt>
+      <dd>{{ config_folder }}</dd>
+      <dt>{{ _('Language:') }}</dt>
+      <dd>{{ language }}</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>{{ _('Storage') }}</h2>
+    <dl class="facts">
+      <dt>{{ _('Download Folder:') }}</dt>
+      <dd>{{ download }}</dd>
+      <dt>{{ _('Available Space:') }}</dt>
+      <dd>{{ freespace }}</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>{{ _('System') }}</h2>
+    <dl class="facts">
+      <dt>{{ _('Python Version:') }}</dt>
+      <dd>{{ python }}</dd>
+      <dt>{{ _('OS Platform:') }}</dt>
+      <dd>{{ os }}</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>{{ _('WebUI') }}</h2>
+    <dl class="facts">
+      <dt>{{ _('Port:') }}</dt>
+      <dd>{{ webif }}</dd>
+      <dt>{{ _('Theme:') }}</dt>
+      <dd>nova</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>{{ _('Support') }}</h2>
+    <ul class="link-row">
+      <li><a href="https://pyload.net" target="_blank" rel="noopener">{{ _('Official Website') }}</a></li>
+      <li><a href="https://github.com/pyload/pyload/wiki" target="_blank" rel="noopener">{{ _('Wiki') }}</a></li>
+      <li><a href="https://github.com/pyload/pyload" target="_blank" rel="noopener">{{ _('Development') }}</a></li>
+      <li><a href="https://github.com/pyload/pyload/issues" target="_blank" rel="noopener">{{ _('Issue Tracker') }}</a></li>
+    </ul>
+  </section>
+</div>
+{% endblock %}
