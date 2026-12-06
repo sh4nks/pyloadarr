@@ -21,7 +21,7 @@ import semver
 
 # Info
 APPID = "pyload"
-PKGNAME = "pyload-ng"
+PKGNAME = "pyloadarr"
 PKGDIR = str(importlib.resources.files(__name__))
 
 USERHOMEDIR = os.path.expanduser("~")

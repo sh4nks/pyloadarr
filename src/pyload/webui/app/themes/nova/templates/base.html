@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="csrf-token" content="{{ csrf_token() }}">
 
-  <title>{% block title %}pyLoad{% endblock %}</title>
+  <title>{% block title %}pyLoadarr{% endblock %}</title>
 
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1a202a" media="(prefers-color-scheme: dark)">
@@ -76,7 +76,7 @@
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="site-footer">pyLoad</footer>
+  <footer class="site-footer">pyLoadarr</footer>
 
   {% if user.is_authenticated and perms.ADD %}
   <dialog id="add-package" class="dialog" aria-labelledby="add-package-title">

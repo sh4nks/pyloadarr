@@ -24,10 +24,10 @@
   <span class="page-actions">
     <button type="button" id="restart-pyload" class="button button-small"
       hx-post="{{ url_for('fragments.server_action', action='restart') }}" hx-swap="none"
-      hx-confirm="{{ _('Are you sure you want to restart pyLoad?') }}">{{ _('Restart pyLoad') }}</button>
+      hx-confirm="{{ _('Are you sure you want to restart pyLoadarr?') }}">{{ _('Restart pyLoadarr') }}</button>
     <button type="button" id="quit-pyload" class="button button-small button-danger"
       hx-post="{{ url_for('fragments.server_action', action='quit') }}" hx-swap="none"
-      hx-confirm="{{ _('Are you really sure you want to quit pyLoad?') }}">{{ _('Quit pyLoad') }}</button>
+      hx-confirm="{{ _('Are you really sure you want to quit pyLoadarr?') }}">{{ _('Quit pyLoadarr') }}</button>
   </span>
   {% endif %}
 </div>

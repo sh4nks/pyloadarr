@@ -45,7 +45,7 @@ EXPOSE 8000 9666
 
 VOLUME /config /downloads
 
-LABEL org.opencontainers.image.title="pyLoad" \
+LABEL org.opencontainers.image.title="pyLoadarr" \
       org.opencontainers.image.description="The free and open-source Download Manager written in pure Python" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"
 

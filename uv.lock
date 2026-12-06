@@ -2170,7 +2170,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pyload-ng"
+name = "pyloadarr"
 version = "0.5.0b3"
 source = { editable = "." }
 dependencies = [
@@ -2248,7 +2248,7 @@ requires-dist = [
     { name = "pycurl", specifier = ">=7.45.7" },
     { name = "pydantic" },
     { name = "pyfcm", specifier = ">=2.0.0" },
-    { name = "pyload-ng", extras = ["plugins"], marker = "extra == 'all'" },
+    { name = "pyloadarr", extras = ["plugins"], marker = "extra == 'all'" },
     { name = "pyopenssl", marker = "extra == 'plugins'" },
     { name = "semver" },
     { name = "send2trash", marker = "extra == 'plugins'" },

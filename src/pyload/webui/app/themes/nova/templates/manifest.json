@@ -1,6 +1,6 @@
 {{ {
-  "name": "pyLoad",
-  "short_name": "pyLoad",
+  "name": "pyLoadarr",
+  "short_name": "pyLoadarr",
   "id": url_for('app.index'),
   "start_url": url_for('app.dashboard'),
   "scope": url_for('app.index'),

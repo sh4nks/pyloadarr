@@ -12,7 +12,7 @@ requires = ["uv_build>=0.13.9,<0.14"]
 build-backend = "uv_build"
 
 [project]
-name = "pyload-ng"
+name = "pyloadarr"
 version = "0.5.0b3"
 description = "The free and open-source Download Manager written in pure Python"
 readme = "README.md"
@@ -75,16 +75,13 @@ plugins = [
     "Send2Trash",
     "slixmpp",
 ]
-all = ["pyload-ng[plugins]"]
+all = ["pyloadarr[plugins]"]
 
 [project.scripts]
 pyload = "pyload.__main__:main"
 
 [project.urls]
-Homepage = "https://pyload.net"
-"Source Code" = "https://github.com/pyload/pyload"
-"Bug Tracker" = "https://github.com/pyload/pyload/issues"
-Documentation = "https://github.com/pyload/pyload/wiki"
+Upstream = "https://github.com/pyload/pyload"
 
 [dependency-groups]
 dev = [

@@ -201,7 +201,7 @@ def test_manifest_lists_nova_icons(anonymous_client):
 
     assert response.status_code == 200
     assert response.mimetype == "application/manifest+json"
-    assert manifest["name"] == "pyLoad"
+    assert manifest["name"] == "pyLoadarr"
     assert manifest["display"] == "standalone"
     assert manifest["start_url"] == "/dashboard"
     assert manifest["scope"] == "/"
