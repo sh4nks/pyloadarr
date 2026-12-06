@@ -82,6 +82,10 @@
   </dialog>
   {% endif %}
 
+  {% if user.is_authenticated and perms.STATUS %}
+  <dialog id="captcha" class="dialog dialog-captcha" data-empty-on-close></dialog>
+  {% endif %}
+
   <div id="toasts" class="toasts" role="status" aria-live="polite"
     data-offline-message="{{ _('Server not reachable') }}">
     {% for message in get_flashed_messages()|unique %}
@@ -96,6 +100,9 @@
   <script src="{{ theme_static('vendor/htmx/htmx.min.js') }}"></script>
   <script src="{{ theme_static('vendor/idiomorph/idiomorph-ext.min.js') }}"></script>
   <script src="{{ theme_static('js/app.js') }}"></script>
+  {% if user.is_authenticated %}
+  <script src="{{ theme_static('js/captcha.js') }}"></script>
+  {% endif %}
   {% block scripts %}{% endblock %}
 </body>
 

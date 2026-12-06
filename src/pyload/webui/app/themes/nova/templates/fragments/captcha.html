@@ -1,0 +1,63 @@
+{% set is_browser_captcha = task.result_type in ('interactive', 'invisible') %}
+{% set frame_url = task.data.get('url', '') if is_browser_captcha else '' %}
+
+<div id="captcha-task" class="captcha"
+  hx-get="{{ url_for('fragments.captcha', current=task.tid) }}"
+  hx-trigger="every 2s"
+  hx-target="#captcha"
+  hx-swap="innerHTML"
+  hx-sync="this:queue all">
+  <form id="captcha-form" class="dialog-form" autocomplete="off"
+    hx-post="{{ url_for('fragments.solve_captcha') }}"
+    hx-disabled-elt="find button[type='submit']">
+    <h2>{{ _('Captcha') }}</h2>
+    <p class="hint">{{ task.data.get('plugin', '') }}</p>
+    <input type="hidden" name="task_id" value="{{ task.tid }}">
+
+    {% if task.result_type == 'textual' %}
+    <img class="captcha-image" src="{{ task.data.get('src', '') }}" alt="{{ _('Captcha') }}">
+    <label for="captcha-result">{{ _('Text') }}</label>
+    <input type="text" id="captcha-result" name="result" autofocus autocapitalize="off" spellcheck="false">
+    <p class="hint">{{ _('Input the text on the captcha.') }}</p>
+
+    {% elif task.result_type == 'positional' %}
+    <input type="hidden" name="result">
+    <img class="captcha-image captcha-clickable" src="{{ task.data.get('src', '') }}" alt="{{ _('Captcha') }}" data-captcha-position>
+    <p class="hint">{{ _('Please click on the right captcha position.') }}</p>
+
+    {% elif is_browser_captcha %}
+    <input type="hidden" name="result">
+    <div class="captcha-browser" data-captcha-params='{{ task.data|tojson }}'>
+      {% if frame_url.startswith(('http://', 'https://')) %}
+      <div class="captcha-frame-scroll" hidden>
+        <div class="captcha-frame-clip">
+          <iframe class="captcha-frame" src="{{ frame_url }}" title="{{ _('Captcha') }}" scrolling="no"
+            sandbox="allow-scripts allow-forms allow-same-origin" data-captcha-frame></iframe>
+        </div>
+      </div>
+      {% endif %}
+      <div class="captcha-note">
+        {% if task.result_type == 'interactive' %}
+        <p>{{ _('The captcha may take a few seconds to load.') }}</p>
+        {% else %}
+        <p>{{ _('Invisible captcha is in background progress,') }} {{ _('this window will automatically close, please wait.') }}</p>
+        {% endif %}
+        <p class="hint">
+          {{ _('This captcha is solved in your browser. It needs a userscript manager such as Tampermonkey and the') }}
+          <a href="{{ url_for('static', filename='js/captcha-interactive.user.js') }}">{{ _('pyload userscript') }}</a>.
+        </p>
+      </div>
+    </div>
+
+    {% else %}
+    <p class="notice notice-error">{{ _('This captcha type is not supported.') }}</p>
+    {% endif %}
+
+    <div class="dialog-actions">
+      <button type="button" class="button" data-close-dialog>{{ _('Close') }}</button>
+      {% if task.result_type == 'textual' %}
+      <button type="submit" class="button button-primary">{{ _('Submit') }}</button>
+      {% endif %}
+    </div>
+  </form>
+</div>

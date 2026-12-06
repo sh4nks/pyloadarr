@@ -1,0 +1,166 @@
+{% set other_label = _('Packages') if destination == 'queue' else _('Queue') %}
+{% set can_extract = perms.STATUS and has_service('ExtractArchive.extract_package') %}
+{% set status_tones = {0: 'ok', 1: 'danger', 6: 'danger', 8: 'danger', 9: 'danger', 7: 'active', 10: 'active', 12: 'active', 13: 'active'} %}
+
+{% macro order_controls(endpoint_values, siblings, index, label) %}
+{% if perms.MODIFY %}
+<span class="order-controls">
+  <button type="button" class="icon-button" aria-label="{{ _('Move up') }}: {{ label }}" title="{{ _('Move up') }}"
+    {% if index == 0 %}disabled{% else %}
+    hx-post="{{ url_for(**endpoint_values) }}" hx-vals='{"position": {{ siblings[index - 1].order }}}'
+    {% endif %}>&uarr;</button>
+  <button type="button" class="icon-button" aria-label="{{ _('Move down') }}: {{ label }}" title="{{ _('Move down') }}"
+    {% if index + 1 >= siblings|length %}disabled{% else %}
+    hx-post="{{ url_for(**endpoint_values) }}" hx-vals='{"position": {{ siblings[index + 1].order }}}'
+    {% endif %}>&darr;</button>
+  <span class="drag-handle" draggable="true" data-drag-handle title="{{ _('Drag to reorder') }}" aria-hidden="true">&#x283F;</span>
+</span>
+{% endif %}
+{% endmacro %}
+
+<form id="packages" class="packages"
+  hx-get="{{ url_for('fragments.packages', destination=destination) }}"
+  hx-trigger="every 5s [document.visibilityState === 'visible' && !document.body.classList.contains('is-dragging')], packagesChanged from:body"
+  hx-target="this"
+  hx-swap="morph:outerHTML"
+  hx-sync="this:queue first">
+  <div class="packages-body" hx-sync="closest form:queue all">
+
+    <div class="toolbar">
+      {% if packages and (perms.MODIFY or perms.DELETE) %}
+      <label class="select-all">
+        <input type="checkbox" data-select-all {% if selected|length == packages|length %}checked{% endif %}>
+        {{ _('Select all') }}
+      </label>
+      <span class="bulk-actions">
+        {% if perms.MODIFY %}
+        <button type="button" id="bulk-restart" class="button button-small"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='restart') }}">{{ _('Restart') }}</button>
+        <button type="button" id="bulk-recheck" class="button button-small"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='recheck') }}">{{ _('Check online') }}</button>
+        <button type="button" id="bulk-move" class="button button-small"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='move') }}">{{ _('Move to') }} {{ other_label }}</button>
+        {% endif %}
+        {% if perms.DELETE %}
+        <button type="button" id="bulk-delete" class="button button-small button-danger"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='delete') }}"
+          hx-confirm="{{ _('Delete the selected packages?') }}">{{ _('Delete') }}</button>
+        {% endif %}
+      </span>
+      {% endif %}
+      <span class="toolbar-end">
+        {% if perms.MODIFY %}
+        <button type="button" id="restart-failed" class="button button-small"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='restart-failed') }}">{{ _('Restart Failed') }}</button>
+        {% endif %}
+        {% if perms.DELETE %}
+        <button type="button" id="delete-finished" class="button button-small"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='delete-finished') }}"
+          hx-confirm="{{ _('Remove all finished links and packages?') }}">{{ _('Clear Finished') }}</button>
+        {% endif %}
+      </span>
+    </div>
+
+    {% if packages %}
+    <ol class="package-list" data-sortable>
+      {% for package in packages %}
+      {% set is_expanded = package.pid in links %}
+      {% set links_total = package.linkstotal or 0 %}
+      <li id="package-{{ package.pid }}" class="package" data-sortable-item data-order="{{ package.order }}"
+        data-order-url="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='order') }}">
+
+        <div class="package-summary">
+          {% if perms.MODIFY or perms.DELETE %}
+          <input type="checkbox" name="selected" value="{{ package.pid }}" aria-label="{{ _('Select') }}: {{ package.name }}"
+            {% if package.pid in selected %}checked{% endif %}>
+          {% endif %}
+          <button type="button" id="package-toggle-{{ package.pid }}" class="package-toggle"
+            aria-expanded="{{ 'true' if is_expanded else 'false' }}" aria-controls="package-details-{{ package.pid }}"
+            hx-get="{{ url_for('fragments.packages', destination=destination, toggle=package.pid) }}"
+            hx-include="closest form">
+            <span class="chevron" aria-hidden="true"></span>
+            <span class="package-name">{{ package.name }}</span>
+          </button>
+          <span class="package-counts">
+            <span>{{ package.linksdone or 0 }} / {{ links_total }}</span>
+            <span class="package-size">{{ (package.sizedone or 0)|formatsize }} / {{ (package.sizetotal or 0)|formatsize }}</span>
+          </span>
+          {{ order_controls({'endpoint': 'fragments.package_action', 'destination': destination, 'package_id': package.pid, 'action': 'order'}, packages, loop.index0, package.name) }}
+        </div>
+
+        <progress class="package-progress" max="{{ links_total or 1 }}" value="{{ package.linksdone or 0 }}"></progress>
+
+        {% if is_expanded %}
+        <input type="hidden" name="expanded" value="{{ package.pid }}">
+        <div id="package-details-{{ package.pid }}" class="package-details">
+          <dl class="download-facts">
+            <div><dt>{{ _('Folder') }}</dt><dd>{{ package.folder }}</dd></div>
+            {% if package.password %}
+            <div><dt>{{ _('Password') }}</dt><dd>{{ package.password }}</dd></div>
+            {% endif %}
+          </dl>
+
+          <div class="package-actions">
+            {% if perms.MODIFY %}
+            <button type="button" id="package-restart-{{ package.pid }}" class="button button-small"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='restart') }}">{{ _('Restart') }}</button>
+            <button type="button" id="package-recheck-{{ package.pid }}" class="button button-small"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='recheck') }}">{{ _('Check online') }}</button>
+            <button type="button" id="package-edit-{{ package.pid }}" class="button button-small"
+              hx-get="{{ url_for('fragments.edit_package', package_id=package.pid) }}"
+              hx-target="#edit-package" hx-swap="innerHTML">{{ _('Edit') }}</button>
+            <button type="button" id="package-move-{{ package.pid }}" class="button button-small"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='move') }}">{{ _('Move to') }} {{ other_label }}</button>
+            <button type="button" id="package-reverse-{{ package.pid }}" class="button button-small"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='reverse') }}">{{ _('Reverse order') }}</button>
+            {% endif %}
+            {% if can_extract %}
+            <button type="button" id="package-extract-{{ package.pid }}" class="button button-small"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='extract') }}">{{ _('Extract') }}</button>
+            {% endif %}
+            {% if perms.DELETE %}
+            <button type="button" id="package-delete-{{ package.pid }}" class="button button-small button-danger"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='delete') }}"
+              hx-confirm="{{ _('Are you sure you want to delete this package?') }}">{{ _('Delete') }}</button>
+            {% endif %}
+          </div>
+
+          {% set package_links = links[package.pid] %}
+          {% if package_links %}
+          <ol class="link-list" data-sortable>
+            {% for link in package_links %}
+            <li id="file-{{ link.fid }}" class="link" data-sortable-item data-order="{{ link.order }}"
+              data-order-url="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='order') }}">
+              <span class="link-name" title="{{ link.url }}">{{ link.name }}</span>
+              <span class="badge badge-{{ status_tones.get(link.status|int, 'idle') }}">{{ link.statusmsg }}</span>
+              {% if link.error %}<span class="link-error">{{ link.error }}</span>{% endif %}
+              <span class="link-meta">{{ link.format_size }} &middot; {{ link.plugin }}</span>
+              <span class="link-actions">
+                {% if perms.MODIFY %}
+                <button type="button" id="file-restart-{{ link.fid }}" class="button button-small"
+                  hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='restart') }}">{{ _('Restart') }}</button>
+                {% endif %}
+                {% if perms.DELETE %}
+                <button type="button" id="file-delete-{{ link.fid }}" class="button button-small button-danger"
+                  hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='delete') }}"
+                  hx-confirm="{{ _('Are you sure you want to delete this link?') }}">{{ _('Delete') }}</button>
+                {% endif %}
+                {{ order_controls({'endpoint': 'fragments.file_action', 'destination': destination, 'file_id': link.fid, 'action': 'order'}, package_links, loop.index0, link.name) }}
+              </span>
+            </li>
+            {% endfor %}
+          </ol>
+          {% else %}
+          <p class="hint">{{ _('This package has no links.') }}</p>
+          {% endif %}
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty">{{ _('The queue is empty') if destination == 'queue' else _('No collected packages') }}</p>
+    {% endif %}
+
+  </div>
+</form>

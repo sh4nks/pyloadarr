@@ -37,10 +37,19 @@ document.body.addEventListener("htmx:sendError", () => {
   showToast(toasts.dataset.offlineMessage, "error");
 });
 
+function openDialog(id) {
+  const dialog = document.getElementById(id);
+  if (dialog.open) {
+    dialog.querySelector("[autofocus]")?.focus();
+  } else {
+    dialog.showModal();
+  }
+}
+
 document.body.addEventListener("click", (event) => {
   const opener = event.target.closest("[data-open-dialog]");
   if (opener) {
-    document.getElementById(opener.dataset.openDialog).showModal();
+    openDialog(opener.dataset.openDialog);
     return;
   }
 
@@ -50,6 +59,20 @@ document.body.addEventListener("click", (event) => {
   }
 });
 
+document.body.addEventListener("openDialog", (event) => {
+  openDialog(event.detail.id);
+});
+
 document.body.addEventListener("closeDialog", (event) => {
   document.getElementById(event.detail.id).close();
 });
+
+document.addEventListener(
+  "close",
+  (event) => {
+    if (event.target.matches?.("dialog[data-empty-on-close]")) {
+      event.target.replaceChildren();
+    }
+  },
+  true,
+);

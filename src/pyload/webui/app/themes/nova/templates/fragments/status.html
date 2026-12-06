@@ -36,7 +36,13 @@
   {{ toggle('toggle-reconnect', 'toggle-reconnect', status.reconnect, _('Reconnect')) }}
   {{ toggle('toggle-proxy', 'toggle-proxy', status.proxy, _('Proxy')) }}
   {% if status.captcha %}
-  <span class="status-item status-attention">{{ _('Captcha waiting') }}</span>
+  {% if perms.STATUS %}
+  <button type="button" id="captcha-waiting" class="status-item status-toggle status-attention"
+    data-captcha-waiting="{{ _('New Captcha Request') }}"
+    hx-get="{{ url_for('fragments.captcha') }}" hx-target="#captcha" hx-swap="innerHTML">{{ _('Captcha waiting') }}</button>
+  {% else %}
+  <span class="status-item status-attention" data-captcha-waiting="{{ _('New Captcha Request') }}">{{ _('Captcha waiting') }}</span>
+  {% endif %}
   {% endif %}
 
   <span class="status-actions">

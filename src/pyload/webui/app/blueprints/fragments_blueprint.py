@@ -1,12 +1,17 @@
 import json
 import os
+from collections.abc import Callable
 from functools import wraps
+from operator import attrgetter
+from typing import NamedTuple
 
 import flask
 from flask_babel import gettext as _
+from flask_babel import lazy_gettext as _l
 from werkzeug.utils import secure_filename
 
 from pyload.core.datatypes.enums import Destination
+from pyload.core.datatypes.exceptions import PackageDoesNotExists
 from pyload.core.utils import fs
 
 from ..helpers import (
@@ -57,6 +62,14 @@ def fragment(perm):
 def with_events(body, **events):
     response = flask.make_response(body)
     response.headers["HX-Trigger"] = json.dumps(events)
+    return response
+
+
+def opening_dialog(body, dialog_id):
+    response = flask.make_response(body)
+    response.headers["HX-Trigger-After-Settle"] = json.dumps(
+        {"openDialog": {"id": dialog_id}}
+    )
     return response
 
 
@@ -151,4 +164,288 @@ def add_package():
         render_template("fragments/add_package_form.html", errors=[], values={}),
         closeDialog={"id": "add-package"},
         showToast={"message": _("Package added"), "level": "info"},
+        packagesChanged=True,
     )
+
+
+class Action(NamedTuple):
+    perm: str
+    run: Callable
+    message: str | None = None
+
+
+def other_destination(destination):
+    if DESTINATIONS[destination] is Destination.QUEUE:
+        return Destination.COLLECTOR
+    return Destination.QUEUE
+
+
+def requested_ids(name):
+    values = flask.request.values.getlist(name)
+    return {int(value) for value in values if value.isdecimal()}
+
+
+def requested_position():
+    position = flask.request.form.get("position", type=int)
+    if position is None or position < 0:
+        flask.abort(400)
+    return position
+
+
+def sorted_links(package):
+    return sorted(package.links, key=attrgetter("order"))
+
+
+def reverse_links(api, package_id):
+    try:
+        links = sorted_links(api.get_package_data(package_id))
+    except PackageDoesNotExists:
+        return
+    for position, link in enumerate(reversed(links)):
+        api.order_file(link.fid, position)
+
+
+def extract_package(api, package_id):
+    if not api.has_service("ExtractArchive", "extract_package"):
+        flask.abort(404)
+    api.service_call("ExtractArchive.extract_package", [package_id])
+
+
+LIST_ACTIONS = {
+    "delete-finished": Action(
+        "DELETE", lambda api: api.delete_finished(), _l("Finished links removed")
+    ),
+    "restart-failed": Action(
+        "MODIFY", lambda api: api.restart_failed(), _l("Failed links restarted")
+    ),
+}
+
+PACKAGE_ACTIONS = {
+    "restart": Action(
+        "MODIFY",
+        lambda api, package_ids, destination: api.restart_packages(package_ids),
+        _l("Restarted"),
+    ),
+    "recheck": Action(
+        "MODIFY",
+        lambda api, package_ids, destination: api.recheck_packages(package_ids),
+        _l("Online check started"),
+    ),
+    "move": Action(
+        "MODIFY",
+        lambda api, package_ids, destination: api.move_packages(
+            other_destination(destination), package_ids
+        ),
+        _l("Moved"),
+    ),
+    "delete": Action(
+        "DELETE",
+        lambda api, package_ids, destination: api.delete_packages(package_ids),
+        _l("Deleted"),
+    ),
+}
+
+SINGLE_PACKAGE_ACTIONS = {
+    "reverse": Action("MODIFY", reverse_links),
+    "extract": Action("STATUS", extract_package, _l("Extraction started")),
+    "order": Action(
+        "MODIFY",
+        lambda api, package_id: api.order_package(package_id, requested_position()),
+    ),
+}
+
+FILE_ACTIONS = {
+    "restart": Action("MODIFY", lambda api, file_id: api.restart_files([file_id])),
+    "delete": Action("DELETE", lambda api, file_id: api.delete_files([file_id])),
+    "order": Action(
+        "MODIFY", lambda api, file_id: api.order_file(file_id, requested_position())
+    ),
+}
+
+
+def perform(actions, name, *args):
+    action = actions.get(name)
+    if action is None:
+        flask.abort(404)
+    if not has_permission(action.perm):
+        flask.abort(403)
+
+    action.run(pyload_api(), *args)
+    return action.message
+
+
+def render_packages(destination, keep_selection=True):
+    api = pyload_api()
+    load = api.get_queue if destination == "queue" else api.get_collector
+    packages = sorted(load(), key=attrgetter("order"))
+    package_ids = {package.pid for package in packages}
+
+    expanded = (requested_ids("expanded") ^ requested_ids("toggle")) & package_ids
+    links = {
+        package.pid: sorted_links(package)
+        for package in api.get_packages_data(sorted(expanded))
+    }
+    selected = requested_ids("selected") & package_ids if keep_selection else set()
+
+    return render_template(
+        "fragments/packages.html",
+        packages=packages,
+        destination=destination,
+        links=links,
+        selected=selected,
+    )
+
+
+def packages_response(destination, message=None, keep_selection=True):
+    body = render_packages(destination, keep_selection)
+    if message is None:
+        return body
+    return with_events(body, showToast={"message": str(message), "level": "info"})
+
+
+@bp.route("/fragments/packages/<any(queue,collector):destination>", endpoint="packages")
+@fragment("LIST")
+def packages(destination):
+    return render_packages(destination)
+
+
+@bp.route(
+    "/fragments/packages/<any(queue,collector):destination>/<action>",
+    methods=["POST"],
+    endpoint="packages_action",
+)
+@fragment("LIST")
+def packages_action(destination, action):
+    if action in LIST_ACTIONS:
+        return packages_response(destination, perform(LIST_ACTIONS, action))
+
+    package_ids = sorted(requested_ids("selected"))
+    message = perform(PACKAGE_ACTIONS, action, package_ids, destination)
+    return packages_response(destination, message, keep_selection=False)
+
+
+@bp.route(
+    "/fragments/packages/<any(queue,collector):destination>/<int:package_id>/<action>",
+    methods=["POST"],
+    endpoint="package_action",
+)
+@fragment("LIST")
+def package_action(destination, package_id, action):
+    if action in SINGLE_PACKAGE_ACTIONS:
+        message = perform(SINGLE_PACKAGE_ACTIONS, action, package_id)
+    else:
+        message = perform(PACKAGE_ACTIONS, action, [package_id], destination)
+    return packages_response(destination, message)
+
+
+@bp.route(
+    "/fragments/packages/<any(queue,collector):destination>/files/<int:file_id>/<action>",
+    methods=["POST"],
+    endpoint="file_action",
+)
+@fragment("LIST")
+def file_action(destination, file_id, action):
+    return packages_response(destination, perform(FILE_ACTIONS, action, file_id))
+
+
+def render_edit_package_form(package_id, values, errors=()):
+    return render_template(
+        "fragments/edit_package_form.html",
+        package_id=package_id,
+        values=values,
+        errors=errors,
+    )
+
+
+@bp.route(
+    "/fragments/packages/<int:package_id>/edit",
+    methods=["GET", "POST"],
+    endpoint="edit_package",
+)
+@fragment("MODIFY")
+def edit_package(package_id):
+    api = pyload_api()
+    packages = api.get_packages_info(package_id)
+    if not packages:
+        flask.abort(404)
+
+    if flask.request.method == "GET":
+        package = packages[0]
+        values = {
+            "name": package.name,
+            "folder": package.folder,
+            "password": package.password,
+        }
+        return opening_dialog(
+            render_edit_package_form(package_id, values), "edit-package"
+        )
+
+    form = flask.request.form
+    name = form.get("name", "").strip()
+    if not name:
+        return render_edit_package_form(
+            package_id, form, errors=[_("Enter a package name.")]
+        )
+
+    api.set_package_data(
+        package_id,
+        {
+            "name": name,
+            "_folder": form.get("folder", "").strip(),
+            "password": form.get("password", ""),
+        },
+    )
+    return with_events(
+        "",
+        closeDialog={"id": "edit-package"},
+        showToast={"message": _("Package saved"), "level": "info"},
+        packagesChanged=True,
+    )
+
+
+CAPTCHA_DIALOG = {"id": "captcha"}
+
+
+def waiting_captcha():
+    task = pyload_api().get_captcha_task()
+    return task if task.tid >= 0 else None
+
+
+def captcha_response(closing_message=None):
+    task = waiting_captcha()
+    if task is None:
+        events = {"closeDialog": CAPTCHA_DIALOG}
+        if closing_message:
+            events["showToast"] = {"message": str(closing_message), "level": "info"}
+        return with_events("", **events)
+
+    return opening_dialog(
+        render_template("fragments/captcha.html", task=task), CAPTCHA_DIALOG["id"]
+    )
+
+
+@bp.route("/fragments/captcha", endpoint="captcha")
+@fragment("STATUS")
+def captcha():
+    shown_task_id = flask.request.args.get("current", type=int)
+    if shown_task_id is None:
+        return captcha_response()
+
+    if pyload_api().get_captcha_task_status(shown_task_id):
+        return "", 204
+    return captcha_response(_("The captcha is no longer waiting"))
+
+
+@bp.route("/fragments/captcha", methods=["POST"], endpoint="solve_captcha")
+@fragment("STATUS")
+def solve_captcha():
+    task_id = flask.request.form.get("task_id", type=int)
+    if task_id is None:
+        flask.abort(400)
+
+    result = flask.request.form.get("result", "").strip()
+    if not result:
+        return captcha_response()
+
+    pyload_api().set_captcha_result(task_id, result)
+    return captcha_response(_("Captcha submitted"))

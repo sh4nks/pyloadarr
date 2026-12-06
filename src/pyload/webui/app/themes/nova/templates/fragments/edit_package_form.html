@@ -1,0 +1,26 @@
+<form id="edit-package-form" class="dialog-form"
+  hx-post="{{ url_for('fragments.edit_package', package_id=package_id) }}"
+  hx-target="this"
+  hx-swap="outerHTML"
+  hx-disabled-elt="find button[type='submit']">
+  <h2>{{ _('Edit Package') }}</h2>
+
+  {% for error in errors %}
+  <p class="notice notice-error" role="alert">{{ error }}</p>
+  {% endfor %}
+
+  <label for="edit-package-name">{{ _('Name') }}</label>
+  <input type="text" id="edit-package-name" name="name" value="{{ values.get('name', '') }}" autocomplete="off">
+
+  <label for="edit-package-folder">{{ _('Folder') }}</label>
+  <input type="text" id="edit-package-folder" name="folder" value="{{ values.get('folder', '') }}" autocomplete="off">
+  <p class="hint">{{ _('Name of subfolder for these downloads') }}</p>
+
+  <label for="edit-package-password">{{ _('Password') }}</label>
+  <input type="text" id="edit-package-password" name="password" value="{{ values.get('password', '') }}" autocomplete="off">
+
+  <div class="dialog-actions">
+    <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
+    <button type="submit" class="button button-primary">{{ _('Save') }}</button>
+  </div>
+</form>

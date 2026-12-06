@@ -1,0 +1,19 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Queue') if target else _('Packages') }} - {{ super() }}{% endblock %}
+
+{% block content %}
+<h1>{{ _('Queue') if target else _('Packages') }}</h1>
+
+{% with packages = content, destination = 'queue' if target else 'collector', links = {}, selected = [] %}
+{% include theme('fragments/packages.html') %}
+{% endwith %}
+
+{% if perms.MODIFY %}
+<dialog id="edit-package" class="dialog"></dialog>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ theme_static('js/packages.js') }}"></script>
+{% endblock %}

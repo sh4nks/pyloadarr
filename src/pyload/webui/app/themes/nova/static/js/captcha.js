@@ -1,0 +1,105 @@
+const ACTIONS = {
+  activate: "pyloadActivateInteractive",
+  activated: "pyloadActivatedInteractive",
+  size: "pyloadIframeSize",
+  submitResponse: "pyloadSubmitResponse",
+};
+
+function isCaptchaWaiting() {
+  return document.querySelector("[data-captcha-waiting]");
+}
+
+let wasCaptchaWaiting = Boolean(isCaptchaWaiting());
+
+document.body.addEventListener("htmx:afterSettle", () => {
+  const indicator = isCaptchaWaiting();
+  if (indicator && !wasCaptchaWaiting) {
+    document.body.dispatchEvent(
+      new CustomEvent("showToast", { detail: { message: indicator.dataset.captchaWaiting } }),
+    );
+  }
+  wasCaptchaWaiting = Boolean(indicator);
+});
+
+function submitResult(form, result) {
+  form.elements.result.value = result;
+  form.requestSubmit();
+}
+
+document.body.addEventListener("click", (event) => {
+  const image = event.target.closest("[data-captcha-position]");
+  if (!image) {
+    return;
+  }
+
+  const { left, top, width, height } = image.getBoundingClientRect();
+  const x = Math.round(((event.clientX - left) * image.naturalWidth) / width);
+  const y = Math.round(((event.clientY - top) * image.naturalHeight) / height);
+  submitResult(image.form ?? image.closest("form"), `${x},${y}`);
+});
+
+function captchaFrame() {
+  return document.querySelector("[data-captcha-frame]");
+}
+
+function parseMessage(data) {
+  if (typeof data !== "string") {
+    return null;
+  }
+  try {
+    return JSON.parse(data);
+  } catch {
+    return null;
+  }
+}
+
+function showFrame(frame) {
+  const browserCaptcha = frame.closest(".captcha-browser");
+  browserCaptcha.querySelector(".captcha-frame-scroll").hidden = false;
+  browserCaptcha.querySelector(".captcha-note").hidden = true;
+}
+
+function clipFrameTo(frame, rect) {
+  const clip = frame.closest(".captcha-frame-clip");
+  clip.style.width = `${rect.right - rect.left}px`;
+  clip.style.height = `${rect.bottom - rect.top}px`;
+  frame.style.left = `${-rect.left}px`;
+  frame.style.top = `${-rect.top}px`;
+  frame.style.width = `${Math.max(rect.right, frame.offsetWidth)}px`;
+  frame.style.height = `${Math.max(rect.bottom, frame.offsetHeight)}px`;
+}
+
+document.addEventListener(
+  "load",
+  (event) => {
+    const frame = event.target;
+    if (!(frame instanceof HTMLIFrameElement) || !frame.matches("[data-captcha-frame]")) {
+      return;
+    }
+
+    const params = JSON.parse(frame.closest("[data-captcha-params]").dataset.captchaParams);
+    frame.contentWindow.postMessage(JSON.stringify({ actionCode: ACTIONS.activate, params }), "*");
+  },
+  true,
+);
+
+window.addEventListener("message", (event) => {
+  const frame = captchaFrame();
+  if (!frame || event.source !== frame.contentWindow) {
+    return;
+  }
+
+  const message = parseMessage(event.data);
+  if (message?.actionCode === ACTIONS.activated) {
+    showFrame(frame);
+  } else if (message?.actionCode === ACTIONS.size) {
+    clipFrameTo(frame, message.params.rect);
+  } else if (message?.actionCode === ACTIONS.submitResponse) {
+    const { response } = message.params;
+    if (typeof response === "string") {
+      submitResult(frame.closest("form"), response);
+    } else if (response?.constructor === Object) {
+      submitResult(frame.closest("form"), JSON.stringify(response));
+    }
+  }
+});
