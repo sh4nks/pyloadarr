@@ -1,5 +1,5 @@
 """
-Unit tests for rate limiting decorator in helpers.py
+Unit tests for rate limiting decorator in auth.py
 
 Tests cover:
 - Basic rate limiting functionality
@@ -18,8 +18,9 @@ from unittest.mock import Mock, patch
 
 import flask
 
-from pyload.webui.app import App
-from pyload.webui.app.helpers import get_client_ip, rate_limit
+from pyload.webui.app import configure_proxy_fix
+from pyload.webui.app.auth import rate_limit
+from pyload.webui.app.helpers import get_client_ip
 
 
 class TestRateLimitDecorator(unittest.TestCase):
@@ -240,7 +241,7 @@ class TestRateLimitDecorator(unittest.TestCase):
 
     def test_client_ip_ignores_forwarded_headers_without_proxy_fix(self):
         app = flask.Flask(__name__)
-        App._configure_proxy_fix(app, trusted_proxy_count=0)
+        configure_proxy_fix(app, trusted_proxy_count=0)
 
         @app.route("/")
         def client_ip():
@@ -255,7 +256,7 @@ class TestRateLimitDecorator(unittest.TestCase):
 
     def test_client_ip_uses_configured_trusted_proxy_hop(self):
         app = flask.Flask(__name__)
-        App._configure_proxy_fix(app, trusted_proxy_count=1)
+        configure_proxy_fix(app, trusted_proxy_count=1)
 
         @app.route("/")
         def client_ip():
@@ -276,7 +277,7 @@ class TestRateLimitDecorator(unittest.TestCase):
         def limited_endpoint():
             return "ok"
 
-        App._configure_proxy_fix(app, trusted_proxy_count=1)
+        configure_proxy_fix(app, trusted_proxy_count=1)
         client = app.test_client()
 
         for x_forwarded_for in (
@@ -306,7 +307,7 @@ class TestRateLimitDecorator(unittest.TestCase):
 
     def test_proxy_fix_rejects_negative_trusted_proxy_count(self):
         with self.assertRaises(ValueError):
-            App._configure_proxy_fix(flask.Flask(__name__), trusted_proxy_count=-1)
+            configure_proxy_fix(flask.Flask(__name__), trusted_proxy_count=-1)
 
     def test_rate_limit_response_format(self):
         """Test the format of the 429 response."""

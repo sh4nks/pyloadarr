@@ -48,6 +48,9 @@
         {% endif %}
       </span>
       {% endif %}
+      {% if search %}
+      <span id="package-matches" class="match-count">{{ packages|length }} / {{ package_count }} {{ _('packages match') }}</span>
+      {% endif %}
       <span class="toolbar-end">
         {% if perms.MODIFY %}
         <button type="button" id="restart-failed" class="button button-small"
@@ -159,9 +162,15 @@
       </li>
       {% endfor %}
     </ol>
+    {% elif search %}
+    <p class="empty">{{ _('No package matches the search') }}</p>
     {% else %}
     <p class="empty">{{ _('The queue is empty') if destination == 'queue' else _('No collected packages') }}</p>
     {% endif %}
+
+    {% for package_id in expanded_out_of_sight %}
+    <input type="hidden" name="expanded" value="{{ package_id }}">
+    {% endfor %}
 
   </div>
 </form>

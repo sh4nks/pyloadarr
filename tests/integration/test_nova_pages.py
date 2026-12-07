@@ -1,3 +1,5 @@
+import json
+import os
 import re
 from html import unescape
 
@@ -203,47 +205,101 @@ def test_logs_page_requires_logs_permission(list_only_client, anonymous_client):
     assert "/login" in response.headers["Location"]
 
 
-def test_files_page_lists_folders_and_files(user_client, storage_folder):
+def _file_rows(html):
+    rows = re.findall(r'<tr id="entry-\d+">(.*?)</tr>', html, re.DOTALL)
+    return [" ".join(re.sub(r"<[^>]+>", " ", row).split()) for row in rows]
+
+
+def test_files_page_lists_folders_before_files(user_client, storage_folder):
     (storage_folder / "package").mkdir()
     (storage_folder / "package" / "first.bin").write_bytes(b"first")
     (storage_folder / "package" / "second.bin").write_bytes(b"second")
-    (storage_folder / "empty").mkdir()
-    (storage_folder / "loose.txt").write_text("loose")
+    (storage_folder / "Empty").mkdir()
+    (storage_folder / "loose.txt").write_bytes(b"x" * 2048)
+    os.utime(storage_folder / "loose.txt", (1_800_000_000, 1_800_000_000))
 
     response = user_client.get("/files")
     html = response.get_data(as_text=True)
 
     assert response.status_code == 200
     assert "/web/_themes/nova/css/app.css" in html
-    assert "bootstrap" not in html.lower()
-    assert html.count('<details class="folder">') == 2
-    assert '<span class="folder-name">package</span>' in html
-    assert '<span class="badge">2</span>' in html
-    assert 'href="/files/get/package/first.bin" download>first.bin</a>' in html
-    assert 'href="/files/get/package/second.bin" download>second.bin</a>' in html
+    names_and_sizes = [row.split(" 20")[0] for row in _file_rows(html)]
+    assert names_and_sizes[:2] == ["Empty 0 items", "package 2 items"]
+    assert names_and_sizes[2] == "loose.txt 2.00 KiB"
+    assert '<a class="folder" href="/files?path=package">package</a>' in html
     assert 'href="/files/get/loose.txt" download>loose.txt</a>' in html
-    assert "No files in this folder" in html
+    assert '<time datetime="2027-01-15T08:00:00+00:00" data-local-time>' in html
+    assert "first.bin" not in html
 
 
-def test_files_page_links_download_the_file(user_client, storage_folder):
-    (storage_folder / "package").mkdir()
-    (storage_folder / "package" / "with space & more.bin").write_bytes(b"content")
+def test_files_page_opens_folders_at_any_depth(user_client, storage_folder):
+    (storage_folder / "package" / "season 1" / "extras").mkdir(parents=True)
+    (storage_folder / "package" / "season 1" / "extras" / "deep & down.bin").write_bytes(b"deep")
 
-    html = user_client.get("/files").get_data(as_text=True)
+    html = user_client.get("/files?path=package/season 1/extras").get_data(as_text=True)
+
+    assert '<a href="/files">Download folder</a>' in html
+    assert '<a href="/files?path=package">package</a>' in html
+    assert '<a href="/files?path=package/season+1">season 1</a>' in html.replace("%20", "+").replace("%2F", "/")
+    assert '<span aria-current="page">extras</span>' in html
     link = re.search(r'href="(/files/get/package/[^"]+)" download>([^<]+)<', html)
-
-    assert link.group(2) == "with space &amp; more.bin"
+    assert link.group(2) == "deep &amp; down.bin"
     response = user_client.get(unescape(link.group(1)))
     assert response.status_code == 200
-    assert response.data == b"content"
+    assert response.data == b"deep"
     assert "attachment" in response.headers["Content-Disposition"]
+
+
+def test_files_page_shows_an_empty_folder(user_client, storage_folder):
+    (storage_folder / "package").mkdir()
+
+    html = user_client.get("/files?path=package").get_data(as_text=True)
+
+    assert "No files in this folder" in html
+    assert "<table" not in html
 
 
 def test_files_page_without_files_shows_empty_state(user_client, storage_folder):
     html = user_client.get("/files").get_data(as_text=True)
 
     assert 'class="empty"' in html
-    assert "file-browser" not in html
+    assert "<table" not in html
+
+
+@pytest.mark.parametrize(
+    "path, status",
+    [
+        ("../", 403),
+        ("package/../../", 403),
+        ("/etc", 404),
+        ("escape", 403),
+        ("missing", 404),
+        ("loose.txt", 404),
+    ],
+)
+def test_files_page_stays_inside_the_download_folder(user_client, storage_folder, tmp_path_factory, path, status):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "secret.txt").write_text("secret")
+    (storage_folder / "escape").symlink_to(outside, target_is_directory=True)
+    (storage_folder / "loose.txt").write_text("loose")
+
+    response = user_client.get("/files", query_string={"path": path})
+
+    assert response.status_code == status
+    assert "secret.txt" not in response.get_data(as_text=True)
+
+
+def test_files_page_lists_a_name_that_is_not_text_without_links(user_client, storage_folder):
+    with open(os.path.join(os.fsencode(storage_folder), b"caf\xe9.bin"), "wb") as file:
+        file.write(b"latin")
+
+    response = user_client.get("/files")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "<span>caf\ufffd.bin</span>" in html
+    assert "/files/get/" not in html
+    assert "delete-entry-" not in html
 
 
 def test_files_page_reports_a_missing_download_folder(user_client, storage_folder):
@@ -258,6 +314,128 @@ def test_files_page_requires_download_permission(list_only_client):
     assert list_only_client.get("/files").status_code == 403
 
 
+def test_delete_file(user_client, storage_folder):
+    (storage_folder / "package").mkdir()
+    (storage_folder / "package" / "first.bin").write_bytes(b"first")
+    (storage_folder / "package" / "second.bin").write_bytes(b"second")
+    html = user_client.get("/files?path=package").get_data(as_text=True)
+    assert "hx-vals='{\"path\": \"package/first.bin\"}'" in html
+
+    response = user_client.post("/fragments/files/delete", data={"path": "package/first.bin"})
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert not (storage_folder / "package" / "first.bin").exists()
+    assert (storage_folder / "package" / "second.bin").exists()
+    assert html.lstrip().startswith('<section id="files"')
+    assert "first.bin" not in html
+    assert "second.bin" in html
+    assert '<span aria-current="page">package</span>' in html
+    assert json.loads(response.headers["HX-Trigger"])["showToast"]["message"] == "Deleted"
+
+
+def test_delete_folder_removes_what_is_in_it(user_client, storage_folder):
+    (storage_folder / "package" / "sub").mkdir(parents=True)
+    (storage_folder / "package" / "sub" / "deep.bin").write_bytes(b"deep")
+    (storage_folder / "keep.txt").write_text("keep")
+
+    response = user_client.post("/fragments/files/delete", data={"path": "package"})
+
+    assert response.status_code == 200
+    assert not (storage_folder / "package").exists()
+    assert (storage_folder / "keep.txt").exists()
+    assert "keep.txt" in response.get_data(as_text=True)
+
+
+def test_delete_removes_a_link_and_keeps_what_it_points_to(user_client, storage_folder, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "kept.txt").write_text("kept")
+    (storage_folder / "escape").symlink_to(outside, target_is_directory=True)
+
+    response = user_client.post("/fragments/files/delete", data={"path": "escape"})
+
+    assert response.status_code == 200
+    assert not (storage_folder / "escape").is_symlink()
+    assert (outside / "kept.txt").exists()
+
+
+@pytest.mark.parametrize("path", ["", ".", "..", "../outside", "package/../..", "escape/kept.txt", "/etc/hostname"])
+def test_delete_stays_inside_the_download_folder(user_client, storage_folder, tmp_path_factory, path):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "kept.txt").write_text("kept")
+    (storage_folder / "escape").symlink_to(outside, target_is_directory=True)
+    (storage_folder / "package").mkdir()
+
+    response = user_client.post("/fragments/files/delete", data={"path": path})
+
+    assert response.status_code in (403, 404)
+    assert storage_folder.exists()
+    assert (storage_folder / "package").exists()
+    assert (outside / "kept.txt").exists()
+    assert os.path.exists("/etc/hostname")
+
+
+def test_delete_of_a_file_that_is_already_gone_refreshes_the_list(user_client, storage_folder):
+    (storage_folder / "left.txt").write_text("left")
+
+    response = user_client.post("/fragments/files/delete", data={"path": "gone.txt"})
+
+    assert response.status_code == 200
+    assert "left.txt" in response.get_data(as_text=True)
+
+
+DELETE_PERMISSION = 2
+DOWNLOAD_PERMISSION = 64
+USER_ROLE = 1
+
+
+@pytest.fixture
+def client_with_permission(app, pyload_core):
+    app.config.update({"WTF_CSRF_ENABLED": False})
+    username, password = "nova_files_user", "nova_files_password"
+
+    def sign_in(permission):
+        with app.app_context():
+            pyload_core.api.add_user(username, password)
+            pyload_core.api.set_user_permission(username, permission, USER_ROLE)
+        client = app.test_client()
+        client.post("/login", data={"username": username, "password": password})
+        return client
+
+    yield sign_in
+    with app.app_context():
+        pyload_core.api.remove_user(username)
+
+
+@pytest.mark.parametrize("permission", [DELETE_PERMISSION, DOWNLOAD_PERMISSION])
+def test_delete_needs_the_delete_and_the_download_permission(client_with_permission, storage_folder, permission):
+    (storage_folder / "kept.txt").write_text("kept")
+
+    response = client_with_permission(permission).post("/fragments/files/delete", data={"path": "kept.txt"})
+
+    assert response.status_code == 403
+    assert (storage_folder / "kept.txt").exists()
+
+
+def test_delete_works_with_both_permissions(client_with_permission, storage_folder):
+    (storage_folder / "gone.txt").write_text("gone")
+    client = client_with_permission(DELETE_PERMISSION | DOWNLOAD_PERMISSION)
+
+    response = client.post("/fragments/files/delete", data={"path": "gone.txt"})
+
+    assert response.status_code == 200
+    assert not (storage_folder / "gone.txt").exists()
+
+
+def test_files_page_hides_delete_without_the_permission(client_with_permission, storage_folder):
+    (storage_folder / "kept.txt").write_text("kept")
+
+    html = client_with_permission(DOWNLOAD_PERMISSION).get("/files").get_data(as_text=True)
+
+    assert "kept.txt" in html
+    assert "delete-entry-" not in html
+
+
 def test_info_page_shows_installation_facts(user_client, pyload_core):
     response = user_client.get("/info")
     html = response.get_data(as_text=True)
@@ -268,7 +446,8 @@ def test_info_page_shows_installation_facts(user_client, pyload_core):
     assert f"<dd>{pyload_core.api.get_server_version()}</dd>" in html
     assert f"<dd>{pyload_core.api.get_userdir()}</dd>" in html
     assert f"<dd>{pyload_core.config.get('general', 'storage_folder')}</dd>" in html
-    assert 'href="https://github.com/pyload/pyload/issues"' in html
+    assert 'href="https://github.com/sh4nks/pyloadarr"' in html
+    assert 'href="https://github.com/sh4nks/pyloadarr/issues"' in html
     assert "twitter" not in html.lower()
 
 

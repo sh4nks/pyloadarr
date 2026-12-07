@@ -52,7 +52,10 @@
       {% endif %}
       <span class="user-name">{{ user.name }}</span>
       {{ nav_link('app.info', _('Info')) }}
-      <a href="{{ url_for('app.logout') }}" rel="nofollow">{{ _('Logout') }}</a>
+      <form class="logout-form" method="post" action="{{ url_for('app.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">{{ _('Logout') }}</button>
+      </form>
     </nav>
     {% endif %}
   </header>

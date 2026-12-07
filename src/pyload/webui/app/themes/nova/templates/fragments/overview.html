@@ -1,0 +1,32 @@
+{% macro tile(label, totals, href, with_progress=false) %}
+<a class="tile" href="{{ href }}">
+  <span class="tile-label">{{ label }}</span>
+  {% if with_progress %}
+  <b class="tile-value">{{ totals.links_done }} / {{ totals.links }} {{ _('links') }}</b>
+  <progress class="package-progress" max="{{ totals.links or 1 }}" value="{{ totals.links_done }}"
+    aria-label="{{ _('Progress') }}: {{ label }}"></progress>
+  <span class="tile-detail">{{ totals.size_done|formatsize }} / {{ totals.size|formatsize }} &middot; {{ ngettext('%(num)d package', '%(num)d packages', totals.packages) }}</span>
+  {% else %}
+  <b class="tile-value">{{ ngettext('%(num)d package', '%(num)d packages', totals.packages) }}</b>
+  <span class="tile-detail">{{ ngettext('%(num)d link', '%(num)d links', totals.links) }} &middot; {{ totals.size|formatsize }}</span>
+  {% endif %}
+</a>
+{% endmacro %}
+
+<section id="overview" class="overview" aria-label="{{ _('Overview') }}"
+  hx-get="{{ url_for('fragments.overview') }}"
+  hx-trigger="every 10s [document.visibilityState === 'visible'], packagesChanged from:body"
+  hx-target="this"
+  hx-swap="morph:outerHTML">
+  {{ tile(_('Queue'), overview.queue, url_for('app.queue'), with_progress=true) }}
+  {{ tile(_('Packages'), overview.collector, url_for('app.collector')) }}
+  {% if overview.free_space is not none %}
+  <div class="tile">
+    <span class="tile-label">{{ _('Free space') }}</span>
+    <b class="tile-value">{{ overview.free_space|formatsize }}</b>
+    {% if perms.DOWNLOAD %}
+    <a class="tile-detail" href="{{ url_for('app.files') }}">{{ _('Downloaded files') }}</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>

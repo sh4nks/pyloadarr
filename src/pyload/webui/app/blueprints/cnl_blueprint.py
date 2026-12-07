@@ -14,10 +14,12 @@ from pyload.core.api import Destination
 from pyload.core.utils.convert import to_str
 from pyload.core.utils.misc import eval_js
 
-from ..helpers import config_check, csrf_exempt, get_client_ip, is_loopback_request
+from ..extensions import api, csrf
+from ..helpers import config_check, get_client_ip, is_loopback_request
 
 #: url_prefix here is intentional since it should not be affected by path prefix
 bp = flask.Blueprint("flash", __name__, url_prefix="/")
+csrf.exempt(bp)
 
 
 #: decorators
@@ -67,7 +69,6 @@ def add_cors(response):
 @bp.route("/flash/<id>", methods=["GET", "POST", "OPTIONS"], endpoint="index")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def index(id="0"):
     return "JDownloader\r\n"
 
@@ -75,7 +76,6 @@ def index(id="0"):
 @bp.route("/flash/add", methods=["POST", "OPTIONS"], endpoint="add")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def add():
     package = flask.request.form.get(
         "package", flask.request.form.get("source", flask.request.form.get("referer"))
@@ -87,7 +87,6 @@ def add():
 
     pack_password = flask.request.form.get("passwords")
 
-    api = flask.current_app.config["PYLOAD_API"]
     try:
         if package:
             pack = api.add_package(package, urls, Destination.COLLECTOR)
@@ -105,10 +104,7 @@ def add():
 @bp.route("/flash/addcrypted", methods=["POST", "OPTIONS"], endpoint="addcrypted")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def addcrypted():
-    api = flask.current_app.config["PYLOAD_API"]
-
     package = flask.request.form.get(
         "package", flask.request.form.get("source", flask.request.form.get("referer"))
     )
@@ -119,7 +115,7 @@ def addcrypted():
     if not dlc_path.startswith(os.path.abspath(dl_path) + os.sep):
         return "failed: invalid package name\r\n", 400
     dlc = flask.request.form["crypted"].replace(" ", "+")
-    with open(dlc_path, mode="wb") as fp:
+    with open(dlc_path, mode="w") as fp:
         fp.write(dlc)
 
     pack_password = flask.request.form.get("passwords")
@@ -138,7 +134,6 @@ def addcrypted():
 @bp.route("/flash/addcrypted2", methods=["POST", "OPTIONS"], endpoint="addcrypted2")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def addcrypted2():
     def decrypt(crypted: bytes, key: bytes, IV: bytes) -> str:
         cipher = Cipher(
@@ -187,7 +182,6 @@ def addcrypted2():
 
     urls = [url for url in decrypted_urls.splitlines()]
 
-    api = flask.current_app.config["PYLOAD_API"]
     try:
         if package:
             pack = api.add_package(package, urls, Destination.COLLECTOR)
@@ -206,7 +200,6 @@ def addcrypted2():
 @bp.route("/flashgot_pyload", methods=["POST", "OPTIONS"], endpoint="flashgot")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def flashgot():
     if flask.request.referrer not in (
         "http://localhost:9666/flashgot",
@@ -219,17 +212,17 @@ def flashgot():
     # folder = flask.request.form.get('dir', None)
     autostart = int(flask.request.form.get("autostart", 0))
 
-    api = flask.current_app.config["PYLOAD_API"]
     if package:
         api.add_package(package, urls, Destination.QUEUE if autostart else Destination.COLLECTOR)
     else:
         api.generate_and_add_packages(urls, Destination.QUEUE if autostart else Destination.COLLECTOR)
 
+    return ""
+
 
 @bp.route("/crossdomain.xml", methods=["GET", "OPTIONS"], endpoint="crossdomain")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def crossdomain():
     rep = '<?xml version="1.0"?>\n'
     rep += '<!DOCTYPE cross-domain-policy SYSTEM "http://www.macromedia.com/xml/dtds/cross-domain-policy.dtd">\n'
@@ -242,10 +235,7 @@ def crossdomain():
 @bp.route("/flash/checkSupportForUrl", methods=["POST", "OPTIONS"], endpoint="checksupport")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def checksupport():
-    api = flask.current_app.config["PYLOAD_API"]
-
     url = flask.request.form["url"]
     res = api.check_urls([url])
 
@@ -256,7 +246,6 @@ def checksupport():
 @bp.route("/jdcheck.js", methods=["GET", "OPTIONS"], endpoint="jdcheck")
 @config_check(["ClickNLoad", "enabled", "plugin"], "Click'N'Load is disabled")
 @local_check
-@csrf_exempt
 def jdcheck():
     rep = "jdownloader=true;\r\n"
     rep += "var version='42707';\r\n"

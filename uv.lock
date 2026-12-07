@@ -920,19 +920,6 @@ wheels = [
 ]
 
 [[package]]
-name = "flask-caching"
-version = "2.5.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cachelib" },
-    { name = "flask" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a2/74/37c0cfc97444bc639a2854808c55ef61266c3637ab0a64c794b9f6ea1649/flask_caching-2.5.1.tar.gz", hash = "sha256:f75b451fde3faac0e278da72263818134deca8c4ba6bb07b9b3b238991368dae", size = 219102, upload-time = "2026-09-04T18:59:15.541Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/62/e22db0afb98b481878f22c0cec125d29b33948863b4e3f4a083e610c40c7/flask_caching-2.5.1-py3-none-any.whl", hash = "sha256:a8591b0315f033d1f10ba67e318b82b3179e548306195ec08e8f0c5f8ef287bf", size = 35082, upload-time = "2026-09-04T18:59:13.862Z" },
-]
-
-[[package]]
 name = "flask-compress"
 version = "1.26"
 source = { registry = "https://pypi.org/simple" }
@@ -963,15 +950,15 @@ wheels = [
 
 [[package]]
 name = "flask-themes2"
-version = "2.0.0"
-source = { registry = "https://pypi.org/simple" }
+version = "2.1.0.dev0"
+source = { url = "https://github.com/sysr-q/flask-themes2/archive/8cabc4b44504fcfcf9d2f717e46a88378bd63885.tar.gz" }
 dependencies = [
     { name = "flask" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/74/de/cfd7ac4e3edb9ea315976bca212e4ab8e89e136a755dd3c25e8e1d74f46a/flask_themes2-2.0.0.tar.gz", hash = "sha256:86f8c2c6aaba7330f507ba6d2e2d04ea800b3a5ce52749efa2b3c0ea78459af5", size = 104501, upload-time = "2026-10-12T00:13:03.717Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/a0/5631275cbe4e3b83c885810c9cb3d196fc86bd1e41f869e8648209fd8685/flask_themes2-2.0.0-py3-none-any.whl", hash = "sha256:1cf8310f97a6617a11cda3fcb7875018a4bbf5a5c173bc2dca17914d1bf726dc", size = 9894, upload-time = "2026-10-12T00:13:02.307Z" },
-]
+sdist = { hash = "sha256:ef918ed5ead3ab7f6b1053241066f948b7d785d9ebfbc15f98495d3e532bb072" }
+
+[package.metadata]
+requires-dist = [{ name = "flask", specifier = ">=2.3" }]
 
 [[package]]
 name = "flask-wtf"
@@ -2262,6 +2249,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aia-chaser" },
     { name = "bitmath" },
+    { name = "cachelib" },
     { name = "certifi" },
     { name = "cheroot" },
     { name = "cryptography" },
@@ -2269,7 +2257,6 @@ dependencies = [
     { name = "filetype" },
     { name = "flask" },
     { name = "flask-babelplus" },
-    { name = "flask-caching" },
     { name = "flask-compress" },
     { name = "flask-session" },
     { name = "flask-themes2" },
@@ -2316,18 +2303,18 @@ requires-dist = [
     { name = "aia-chaser", specifier = ">=3.6.0" },
     { name = "beautifulsoup4", marker = "extra == 'plugins'" },
     { name = "bitmath", specifier = ">=2.1" },
+    { name = "cachelib" },
     { name = "certifi" },
     { name = "cheroot" },
     { name = "colorlog", marker = "extra == 'plugins'" },
     { name = "cryptography", specifier = ">=35.0.0" },
     { name = "defusedxml" },
     { name = "filetype", specifier = "~=1.0" },
-    { name = "flask" },
+    { name = "flask", specifier = ">=3.1" },
     { name = "flask-babelplus", specifier = ">=2.5" },
-    { name = "flask-caching", specifier = ">=2.5" },
     { name = "flask-compress", specifier = "~=1.8" },
     { name = "flask-session", specifier = ">=0.8.0" },
-    { name = "flask-themes2", specifier = ">=2.0" },
+    { name = "flask-themes2", url = "https://github.com/sysr-q/flask-themes2/archive/8cabc4b44504fcfcf9d2f717e46a88378bd63885.tar.gz" },
     { name = "flask-wtf" },
     { name = "mini-racer" },
     { name = "packaging" },

@@ -3,9 +3,18 @@
 {% block title %}{{ _('Queue') if target else _('Packages') }} - {{ super() }}{% endblock %}
 
 {% block content %}
-<h1>{{ _('Queue') if target else _('Packages') }}</h1>
+{% set destination = 'queue' if target else 'collector' %}
 
-{% with packages = content, destination = 'queue' if target else 'collector', links = {}, selected = [] %}
+<div class="page-header">
+  <h1>{{ _('Queue') if target else _('Packages') }}</h1>
+  <input type="search" id="package-search" class="page-search" name="search" form="packages" autocomplete="off"
+    placeholder="{{ _('Search by name or folder') }}" aria-label="{{ _('Search by name or folder') }}"
+    hx-get="{{ url_for('fragments.packages', destination=destination) }}"
+    hx-trigger="input changed delay:250ms, search"
+    hx-include="#packages" hx-target="#packages" hx-swap="morph:outerHTML" hx-sync="#packages:replace">
+</div>
+
+{% with packages = content, package_count = content|length, search = '', links = {}, selected = [], expanded_out_of_sight = [] %}
 {% include theme('fragments/packages.html') %}
 {% endwith %}
 

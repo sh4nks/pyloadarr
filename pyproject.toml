@@ -46,17 +46,17 @@ classifiers = [
 dependencies = [
     "aia-chaser>=3.6.0",
     "bitmath>=2.1",
+    "cachelib",
     "certifi",
     "Cheroot",
     "cryptography>=35.0.0",
     "defusedxml",
     "filetype~=1.0",
-    "Flask",
+    "Flask>=3.1",
     "Flask-BabelPlus>=2.5",
-    "Flask-Caching>=2.5",
     "Flask-Compress~=1.8",
     "Flask-Session>=0.8.0",
-    "Flask-Themes2>=2.0",
+    "Flask-Themes2>=2.1.0.dev0",
     "Flask-WTF",
     "mini-racer",
     "packaging",
@@ -81,6 +81,9 @@ all = ["pyloadarr[plugins]"]
 pyloadarr = "pyload.__main__:main"
 
 [project.urls]
+Homepage = "https://github.com/sh4nks/pyloadarr"
+"Source Code" = "https://github.com/sh4nks/pyloadarr"
+"Bug Tracker" = "https://github.com/sh4nks/pyloadarr/issues"
 Upstream = "https://github.com/pyload/pyload"
 
 [dependency-groups]
@@ -92,6 +95,9 @@ dev = [
     "ruff",
 ]
 
+[tool.uv.sources]
+flask-themes2 = { url = "https://github.com/sysr-q/flask-themes2/archive/8cabc4b44504fcfcf9d2f717e46a88378bd63885.tar.gz" }
+
 [tool.uv.build-backend]
 module-name = "pyload"
 source-include = ["bin/**", "babel_v3.cfg", "AUTHORS.md"]
@@ -100,7 +106,6 @@ source-include = ["bin/**", "babel_v3.cfg", "AUTHORS.md"]
 addopts = ["--verbose", "--import-mode=importlib", "--browser-channel=chrome"]
 testpaths = ["tests"]
 filterwarnings = [
-    "ignore::DeprecationWarning:flask_session.filesystem.filesystem",
     "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
 ]
 

@@ -1,6 +1,6 @@
 <section id="status" class="status" aria-label="{{ _('Server status') }}"
   hx-get="{{ url_for('fragments.status') }}"
-  hx-trigger="every 2s [document.visibilityState === 'visible']"
+  hx-trigger="every 2s [document.visibilityState === 'visible' || document.documentElement.hasAttribute('data-watch-in-background')]"
   hx-target="this"
   hx-swap="morph:outerHTML">
 

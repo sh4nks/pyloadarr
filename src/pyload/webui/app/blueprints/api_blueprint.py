@@ -1,4 +1,5 @@
 from ast import literal_eval
+from functools import wraps
 from itertools import chain
 from logging import getLogger
 from typing import Any
@@ -9,10 +10,17 @@ from flask.json import jsonify
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from pyload import APPID
+from pyload.core.api import Role
 
 from ..api_docs.openapi_specification_generator import OpenAPISpecificationGenerator
-from ..helpers import apikey_auth, csrf_exempt, is_authenticated, rate_limit
-from ..login_throttle import TooManyFailedLogins, throttled_check_auth
+from ..auth import (
+    TooManyFailedLogins,
+    api_login_required,
+    current_user,
+    rate_limit,
+    throttled_check_auth,
+)
+from ..extensions import api, csrf
 
 bp = flask.Blueprint("api", __name__)
 log = getLogger(APPID)
@@ -21,15 +29,11 @@ log = getLogger(APPID)
 # accepting positional arguments, as well as kwargs via post and get
 @bp.route("/api/<func>", methods=["GET", "POST"], endpoint="rpc")
 @bp.route("/api/<func>/<args>", methods=["GET", "POST"], endpoint="rpc")
-# @apiver_check
-@apikey_auth
 @rate_limit(count=100, period=60)  #: 100/minute
+@api_login_required
 def rpc(func, args=""):
     if func.startswith("_"):
-        flask.flash(f"Invalid API call '{func}'")
         return jsonify({'error': "Forbidden"}), 403
-
-    api = flask.current_app.config["PYLOAD_API"]
 
     # Enforce HTTP method for the API method
     expected = api._required_http_method_for_api(func)
@@ -42,13 +46,8 @@ def rpc(func, args=""):
         log.error(err_message)
         return jsonify({'error': err_message}), 405
 
-    # Get user info from API key or http session
-    if not hasattr(flask.g, 'user_info'):
-        return jsonify({'error': "Login required"}), 401
-
     # Check permissions
-    user_info = flask.g.user_info
-    if not api.is_authorized(func, {"role": user_info["role"], "permission": user_info["permission"]}):
+    if not api.is_authorized(func, {"role": current_user.role, "permission": current_user.permission}):
         log.error(f"API access denied for function '{func}'")
         return jsonify({'error': "Access denied"}), 401
 
@@ -88,7 +87,7 @@ def rpc(func, args=""):
             ))
     except RequestEntityTooLarge:
         return jsonify({"error": "Request body too large"}), 413
-    except Exception as exc:
+    except Exception:
         flask.current_app.logger.error(f"API error in '{func}'",
             exc_info=api.pyload.debug > 1,
             stack_info=api.pyload.debug > 2
@@ -116,67 +115,55 @@ def too_many_failed_logins(exc):
     return "Too many failed logins", 429, {"Retry-After": str(exc.retry_after)}
 
 
+def admin_required(func):
+    """
+    Lets an admin in, signed in to the web interface or sending HTTP basic auth.
+    """
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        basic_auth = flask.request.authorization
+
+        if basic_auth:
+            try:
+                user_info = throttled_check_auth(basic_auth.username, basic_auth.password)
+            except TooManyFailedLogins as exc:
+                return too_many_failed_logins(exc)
+            if not user_info:
+                return "Forbidden", 403
+            is_admin = user_info["role"] == Role.ADMIN
+        elif not current_user.is_authenticated:
+            return "Authentication required", 401, {'WWW-Authenticate': 'Basic realm="Login Required"'}
+        else:
+            is_admin = current_user.is_admin
+
+        if not is_admin:
+            return "Forbidden", 403
+
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
 @bp.route("/api/openapi.json", methods=["GET"])
+@admin_required
 def api_docs():
     """Return OpenAPI specification JSON"""
-    api = flask.current_app.config["PYLOAD_API"]
-
-    s = flask.session
-    basic_auth = flask.request.authorization
-
-    if basic_auth:
-        try:
-            user_info = throttled_check_auth(basic_auth.username, basic_auth.password)
-        except TooManyFailedLogins as exc:
-            return too_many_failed_logins(exc)
-        if not user_info:
-            return "Forbidden", 403
-    elif not is_authenticated(s):
-        return "Authentication required", 401, {'WWW-Authenticate': 'Basic realm="Login Required"'}
-    else:
-        user_info = {"role": s["role"], "permission": s["perms"], "id": s["id"]}
-
-    if user_info["role"] != 0:  #: Role.ADMIN
-        return "Forbidden", 403
-
-    openapi_spec = OpenAPISpecificationGenerator(api=api).generate_openapi_json()
-    return openapi_spec
+    return OpenAPISpecificationGenerator(api=api).generate_openapi_json()
 
 
 @bp.route("/api", methods=["GET"], strict_slashes=False)
+@admin_required
 def swagger_ui():
     """Serve Swagger UI with the API documentation"""
-    api = flask.current_app.config["PYLOAD_API"]
-
-    s = flask.session
-    basic_auth = flask.request.authorization
-
-    if basic_auth:
-        try:
-            user_info = throttled_check_auth(basic_auth.username, basic_auth.password)
-        except TooManyFailedLogins as exc:
-            return too_many_failed_logins(exc)
-        if not user_info:
-            return "Forbidden", 403
-    elif not is_authenticated(s):
-        return "Authentication required", 401, {'WWW-Authenticate': 'Basic realm="Login Required"'}
-    else:
-        user_info = {"role": s["role"], "permission": s["perms"], "id": s["id"]}
-
-    if user_info["role"] != 0:  #: Role.ADMIN
-        return "Forbidden", 403
-
     return flask.send_from_directory("static", "swagger.html")
 
 
 @bp.route("/api/login", methods=["POST"], endpoint="login")
-@csrf_exempt
-# @apiver_check
+@csrf.exempt
 def login():
     return "Obsolete API", 404
 
 
 @bp.route("/api/logout", endpoint="logout")
-# @apiver_check
 def logout():
     return "Obsolete API", 404

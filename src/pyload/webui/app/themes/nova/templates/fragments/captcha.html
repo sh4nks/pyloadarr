@@ -53,6 +53,12 @@
     <p class="notice notice-error">{{ _('This captcha type is not supported.') }}</p>
     {% endif %}
 
+    <label class="check-field" data-notify-choice hidden>
+      <input type="checkbox" data-notify-about-captchas
+        data-blocked-message="{{ _('The browser does not allow notifications from this page.') }}">
+      {{ _('Notify me on this device when a captcha is waiting') }}
+    </label>
+
     <div class="dialog-actions">
       <button type="button" class="button" data-close-dialog>{{ _('Close') }}</button>
       {% if task.result_type == 'textual' %}

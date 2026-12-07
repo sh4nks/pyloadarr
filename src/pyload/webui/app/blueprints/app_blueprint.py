@@ -3,7 +3,6 @@ import os
 import re
 import sys
 from logging import getLogger
-from urllib.parse import unquote
 
 import flask
 from flask_babelplus import gettext as _
@@ -11,18 +10,24 @@ from flask_babelplus import gettext as _
 from pyload import APPID, PKGDIR
 from pyload.core.utils import format, fs
 
-from ..helpers import (
-    clear_session,
-    get_client_ip,
+from .. import file_browser
+from ..auth import (
+    TooManyFailedLogins,
+    current_user,
     get_redirect_url,
-    is_authenticated,
     login_required,
+    login_user,
+    logout_user,
+    throttled_check_auth,
+)
+from ..extensions import api
+from ..helpers import (
+    get_client_ip,
     render_base,
     render_template,
-    set_session,
     static_file_url,
 )
-from ..login_throttle import TooManyFailedLogins, throttled_check_auth
+from .fragments_blueprint import overview
 from .settings_fragments_blueprint import password_errors
 
 PASSWORD_SETUP_USER = "password_setup_user"
@@ -41,7 +46,7 @@ def favicon():
 
 @bp.route("/robots.txt", endpoint="robots")
 def robots():
-    return "User-agent: *\nDisallow: /"
+    return flask.Response("User-agent: *\nDisallow: /", mimetype="text/plain")
 
 
 @bp.route("/manifest.json", endpoint="manifest")
@@ -50,15 +55,12 @@ def manifest():
 
 
 def is_default_login(user, password):
-    core = flask.current_app.config["PYLOAD_API"].pyload
+    core = api.pyload
     return (user, password) == (core.DEFAULT_USERNAME, core.DEFAULT_PASSWORD)
 
 
-# TODO: Rewrite login route using flask-login
 @bp.route("/login", methods=["GET", "POST"], endpoint="login")
 def login():
-    api = flask.current_app.config["PYLOAD_API"]
-
     next_url = get_redirect_url(fallback="app.dashboard")
 
     if flask.request.method == "POST":
@@ -79,37 +81,30 @@ def login():
             return render_template("login.html", errors=True)
 
         if is_default_login(user, password):
-            clear_session()
+            logout_user()
             flask.session[PASSWORD_SETUP_USER] = user
             flask.current_app.session_interface.regenerate(flask.session)
             log.info(f"User '{sanitized_user}' has to replace the default password [CLIENT: {client_ip}]")
             return flask.redirect(flask.url_for("app.set_password"))
 
-        flask.session.pop(PASSWORD_SETUP_USER, None)
-        set_session(user_info)
-        flask.current_app.session_interface.regenerate(flask.session)
+        login_user(user_info["id"])
         log.info(f"User '{sanitized_user}' successfully logged in using Web Client [CLIENT: {client_ip}]")
-        flask.flash("Logged in successfully")
+        flask.flash(_("Logged in successfully"))
 
-    if is_authenticated():
+    if current_user.is_authenticated:
         return flask.redirect(next_url)
 
     if api.get_config_value("webui", "autologin"):
-        allusers = api.get_all_userdata()
-        if len(allusers) == 1:  # TODO: check if localhost
-            userdata = list(allusers.values())[0]
-            set_session(userdata.model_dump())
-            # NOTE: Double-check authentication here because if session[name] is empty,
-            #       next login_required redirects here again and all loop out.
-            if is_authenticated():
-                return flask.redirect(next_url)
+        user_ids = list(api.get_all_userdata())
+        if len(user_ids) == 1:  # TODO: check if localhost
+            login_user(user_ids[0])
+            return flask.redirect(next_url)
 
     return render_template("login.html")
 
 
 @bp.route("/set-password", methods=["GET", "POST"], endpoint="set_password")
 def set_password():
-    api = flask.current_app.config["PYLOAD_API"]
     user = flask.session.get(PASSWORD_SETUP_USER)
     if not user:
         return flask.redirect(flask.url_for("app.login"))
@@ -125,24 +120,21 @@ def set_password():
     if errors:
         return render_template("set_password.html", errors=errors)
 
-    clear_session()
+    logout_user()
     if not api.change_password(user, default_password, new_password):
         return flask.redirect(flask.url_for("app.login"))
 
-    set_session(api.check_auth(user, new_password))
-    flask.current_app.session_interface.regenerate(flask.session)
+    login_user(api.check_auth(user, new_password)["id"])
     log.info(f"User '{user}' replaced the default password [CLIENT: {get_client_ip()}]")
     flask.flash(_("Password successfully changed"))
     return flask.redirect(flask.url_for("app.dashboard"))
 
 
-@bp.route("/logout", endpoint="logout")
+@bp.route("/logout", methods=["POST"], endpoint="logout")
 def logout():
-    s = flask.session
-    user = s.get("name")
-    clear_session(s)
-    if user:
-        log.info(f"User '{user}' logged out")
+    if current_user.is_authenticated:
+        log.info(f"User '{current_user.name}' logged out")
+    logout_user()
     return render_template("logout.html")
 
 
@@ -151,22 +143,14 @@ def logout():
 @bp.route("/dashboard", endpoint="dashboard")
 @login_required("LIST")
 def dashboard():
-    api = flask.current_app.config["PYLOAD_API"]
-    links = api.status_downloads()
-
-    for link in links:
-        if link.status == 12:
-            current_size = link.size - link.bleft
-            formatted_speed = format.speed(link.speed)
-            link.info = f"{current_size} KiB @ {formatted_speed}"
-
-    return render_template("dashboard.html", res=links)
+    return render_template(
+        "dashboard.html", downloads=api.status_downloads(), overview=overview()
+    )
 
 
 @bp.route("/queue", endpoint="queue")
 @login_required("LIST")
 def queue():
-    api = flask.current_app.config["PYLOAD_API"]
     queue = api.get_queue()
     queue.sort(key=lambda x: x.order)
 
@@ -176,7 +160,6 @@ def queue():
 @bp.route("/collector", endpoint="collector")
 @login_required("LIST")
 def collector():
-    api = flask.current_app.config["PYLOAD_API"]
     queue = api.get_collector()
     queue.sort(key=lambda x: x.order)
 
@@ -186,71 +169,32 @@ def collector():
 @bp.route("/files", endpoint="files")
 @login_required("DOWNLOAD")
 def files():
-    def decode_name(filename):
-        try:
-            return filename.decode("utf-8")
-        except UnicodeDecodeError:
-            return filename.decode("iso-8859-1")
-
-    api = flask.current_app.config["PYLOAD_API"]
-    root = os.fsencode(api.get_config_value("general", "storage_folder"))
-
+    root = api.get_config_value("general", "storage_folder")
     if not os.path.isdir(root):
         messages = ["Download directory not found."]
         return render_base(messages)
-    data = {"folder": [], "files": []}
 
     try:
-        for entry in sorted(os.listdir(root)):
-            try:
-                if os.path.isdir(os.path.join(root, entry)):
-                    folder = {"name": decode_name(entry), "path": decode_name(entry), "files": []}
-                    try:
-                        files = os.listdir(os.path.join(root, entry))
-                        for file in sorted(files):
-                            if os.path.isfile(os.path.join(root, entry, file)):
-                                folder["files"].append(decode_name(file))
+        listing = file_browser.list_folder(root, flask.request.args.get("path", ""))
+    except file_browser.OutsideStorageFolder:
+        log.warning(f"Path traversal attempt blocked: {flask.request.args.get('path')}")
+        flask.abort(403)
+    except (FileNotFoundError, NotADirectoryError):
+        flask.abort(404)
 
-                    except OSError as exc:
-                        log.debug("Failed to list files in folder '%s': %s", decode_name(entry), exc)
-
-                    data["folder"].append(folder)
-
-                elif os.path.isfile(os.path.join(root, entry)):
-                    data["files"].append(decode_name(entry))
-
-            except OSError as exc:
-                log.debug("Failed to access entry '%s': %s", decode_name(entry), exc)
-
-    except OSError as exc:
-        log.debug("Failed to list download directory '{}': {}".format(os.fsdecode(root), exc))
-
-    return render_template("files.html", files=data)
+    return render_template("files.html", listing=listing, free_space=format.size(fs.free_space(root)))
 
 
 @bp.route("/files/get/<path:path>", endpoint="get_file")
 @login_required("DOWNLOAD")
 def get_file(path):
-    api = flask.current_app.config["PYLOAD_API"]
-    try:
-        storage_folder = api.get_config_value("general", "storage_folder")
-        full_path = fs.safejoin(*[storage_folder] + unquote(path).split("/"))
-        if not os.path.isfile(full_path):
-            flask.abort(404)
+    storage_folder = api.get_config_value("general", "storage_folder")
+    return flask.send_from_directory(storage_folder, path, as_attachment=True)
 
-        return flask.send_file(
-            full_path,
-            as_attachment=True,
-            download_name=os.path.basename(full_path)
-        )
-    except ValueError:
-        log.warning(f"Path traversal attempt blocked: {path}")
-        flask.abort(403)
 
 @bp.route("/settings", endpoint="settings")
 @login_required("SETTINGS")
 def settings():
-    api = flask.current_app.config["PYLOAD_API"]
     conf = api.get_config()
     plugin = api.get_plugin_config()
 
@@ -265,8 +209,6 @@ def settings():
 @login_required("LOGS")
 def logs(start_line=-1):
     s = flask.session
-    api = flask.current_app.config["PYLOAD_API"]
-
     per_page = s.get("perpage", 34)
     reversed = s.get("reversed", False)
 
@@ -285,7 +227,7 @@ def logs(start_line=-1):
         except Exception:
             pass
 
-        per_page = int(flask.request.form.get("perpage", 34))
+        per_page = flask.request.form.get("perpage", 34, type=int)
         s["perpage"] = per_page
 
         reversed = bool(flask.request.form.get("reversed", False))
@@ -369,7 +311,6 @@ def logs(start_line=-1):
 @bp.route("/info", endpoint="info")
 @login_required("STATUS")
 def info():
-    api = flask.current_app.config["PYLOAD_API"]
     conf = api.get_config_dict()
     extra = os.uname() if hasattr(os, "uname") else tuple()
 

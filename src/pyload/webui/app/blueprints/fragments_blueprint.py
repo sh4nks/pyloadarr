@@ -1,29 +1,34 @@
-import json
 import os
 import secrets
 from collections.abc import Callable
-from functools import wraps
+from logging import getLogger
 from operator import attrgetter
 from typing import NamedTuple
 
 import flask
 from flask_babelplus import gettext as _
 from flask_babelplus import lazy_gettext as _l
-from flask_wtf.csrf import generate_csrf
 from werkzeug.utils import secure_filename
 
+from pyload import APPID
 from pyload.core.datatypes.enums import Destination
 from pyload.core.datatypes.exceptions import PackageDoesNotExists
 from pyload.core.utils import fs
 
-from ..helpers import (
-    clear_session,
-    is_authenticated,
-    parse_permissions,
-    render_template,
+from .. import file_browser
+from ..auth import current_user
+from ..extensions import api
+from ..helpers import render_template
+from ..htmx import (
+    fragment,
+    not_modified_or,
+    opening_dialog,
+    send_fresh_csrf_token,
+    with_events,
 )
 
-bp = flask.Blueprint("fragments", __name__)
+bp = flask.Blueprint("fragments", __name__, url_prefix="/fragments")
+log = getLogger(APPID)
 
 SERVER_ACTIONS = {
     "pause": ("pause_server", "STATUS"),
@@ -42,85 +47,33 @@ SERVER_ACTION_MESSAGES = {
 
 DESTINATIONS = {"queue": Destination.QUEUE, "collector": Destination.COLLECTOR}
 
-CSRF_HEADER = "X-CSRFToken"
-REPLACE_WITHOUT_MORPHING = "outerHTML"
-
-
-def has_permission(perm):
-    return bool(parse_permissions(flask.session).get(perm))
-
-
-def fragment(perm):
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            session = flask.session
-            if not is_authenticated(session):
-                clear_session(session)
-                response = flask.Response(status=401)
-                response.headers["HX-Redirect"] = flask.url_for("app.login")
-                return response
-
-            if not has_permission(perm):
-                return "Forbidden", 403
-
-            return func(*args, **kwargs)
-
-        return wrapper
-
-    return decorator
-
-
-def send_fresh_csrf_token(response):
-    if is_authenticated(flask.session):
-        response.headers[CSRF_HEADER] = generate_csrf()
-    return response
-
 
 bp.after_request(send_fresh_csrf_token)
 
 
-def with_events(body, **events):
-    response = flask.make_response(body)
-    response.headers["HX-Trigger"] = json.dumps(events)
-    return response
-
-
-def opening_dialog(body, dialog_id):
-    response = flask.make_response(body)
-    response.headers["HX-Trigger-After-Settle"] = json.dumps(
-        {"openDialog": {"id": dialog_id}}
-    )
-    return response
-
-
-def pyload_api():
-    return flask.current_app.config["PYLOAD_API"]
-
-
 def render_downloads():
     return render_template(
-        "fragments/downloads.html", downloads=pyload_api().status_downloads()
+        "fragments/downloads.html", downloads=api.status_downloads()
     )
 
 
-@bp.route("/fragments/status", endpoint="status")
+@bp.route("/status", endpoint="status")
 @fragment("LIST")
 def status():
-    return render_template("fragments/status.html")
+    return not_modified_or(render_template("fragments/status.html"))
 
 
-@bp.route("/fragments/server/<action>", methods=["POST"], endpoint="server_action")
+@bp.route("/server/<action>", methods=["POST"], endpoint="server_action")
 @fragment("LIST")
 def server_action(action):
     if action not in SERVER_ACTIONS:
         flask.abort(404)
 
     method_name, perm = SERVER_ACTIONS[action]
-    if not has_permission(perm):
+    if not current_user.can(perm):
         return "Forbidden", 403
 
-    getattr(pyload_api(), method_name)()
+    getattr(api, method_name)()
     body = render_template("fragments/status.html")
     if action not in SERVER_ACTION_MESSAGES:
         return body
@@ -128,20 +81,54 @@ def server_action(action):
     return with_events(body, showToast={"message": message, "level": "info"})
 
 
-@bp.route("/fragments/downloads", endpoint="downloads")
+@bp.route("/downloads", endpoint="downloads")
 @fragment("LIST")
 def downloads():
-    return render_downloads()
+    return not_modified_or(render_downloads())
+
+
+class PackageTotals(NamedTuple):
+    packages: int
+    links: int
+    links_done: int
+    size: int
+    size_done: int
+
+
+def totals_of(packages):
+    return PackageTotals(
+        packages=len(packages),
+        links=sum(package.linkstotal or 0 for package in packages),
+        links_done=sum(package.linksdone or 0 for package in packages),
+        size=sum(package.sizetotal or 0 for package in packages),
+        size_done=sum(package.sizedone or 0 for package in packages),
+    )
+
+
+def overview():
+    return {
+        "queue": totals_of(api.get_queue()),
+        "collector": totals_of(api.get_collector()),
+        "free_space": api.free_space() if current_user.can("STATUS") else None,
+    }
+
+
+@bp.route("/overview", endpoint="overview")
+@fragment("LIST")
+def overview_fragment():
+    return not_modified_or(
+        render_template("fragments/overview.html", overview=overview())
+    )
 
 
 @bp.route(
-    "/fragments/downloads/<int:file_id>/abort",
+    "/downloads/<int:file_id>/abort",
     methods=["POST"],
     endpoint="abort_download",
 )
 @fragment("MODIFY")
 def abort_download(file_id):
-    pyload_api().stop_downloads([file_id])
+    api.stop_downloads([file_id])
     return render_downloads()
 
 
@@ -153,14 +140,14 @@ def container_filename(original):
 
 
 def save_container(file):
-    upload_path = os.path.join(pyload_api().get_cachedir(), "upload")
+    upload_path = os.path.join(api.get_cachedir(), "upload")
     os.makedirs(upload_path, exist_ok=True)
     file_path = fs.safejoin(upload_path, container_filename(file.filename))
     file.save(file_path)
     return file_path
 
 
-@bp.route("/fragments/packages", methods=["POST"], endpoint="add_package")
+@bp.route("/packages", methods=["POST"], endpoint="add_package")
 @fragment("ADD")
 def add_package():
     form = flask.request.form
@@ -187,7 +174,6 @@ def add_package():
         name = name or container.filename
         links.insert(0, save_container(container))
 
-    api = pyload_api()
     package_id = api.add_package(name, links, destination)
     if password:
         api.set_package_data(package_id, {"password": password})
@@ -198,7 +184,7 @@ def add_package():
         showToast={"message": _("Package added"), "level": "info"},
         packagesChanged=True,
     )
-    response.headers["HX-Reswap"] = REPLACE_WITHOUT_MORPHING
+    response.headers["HX-Reswap"] = "outerHTML"
     return response
 
 
@@ -301,36 +287,50 @@ def permitted_action(actions, name):
     action = actions.get(name)
     if action is None:
         flask.abort(404)
-    if not has_permission(action.perm):
+    if not current_user.can(action.perm):
         flask.abort(403)
     return action
 
 
 def perform(actions, name, *args):
     action = permitted_action(actions, name)
-    action.run(pyload_api(), *args)
+    action.run(api, *args)
     return action.message
 
 
+def requested_search():
+    return flask.request.values.get("search", "").strip()
+
+
+def matches(package, search):
+    needle = search.casefold()
+    return needle in package.name.casefold() or needle in package.folder.casefold()
+
+
 def render_packages(destination, keep_selection=True):
-    api = pyload_api()
     load = api.get_queue if destination == "queue" else api.get_collector
-    packages = sorted(load(), key=attrgetter("order"))
+    all_packages = sorted(load(), key=attrgetter("order"))
+    search = requested_search()
+    packages = [package for package in all_packages if matches(package, search)]
     package_ids = {package.pid for package in packages}
 
-    expanded = (requested_ids("expanded") ^ requested_ids("toggle")) & package_ids
+    expanded = requested_ids("expanded") ^ requested_ids("toggle")
     links = {
         package.pid: sorted_links(package)
-        for package in api.get_packages_data(sorted(expanded))
+        for package in api.get_packages_data(sorted(expanded & package_ids))
     }
     selected = requested_ids("selected") & package_ids if keep_selection else set()
+    ids_out_of_sight = {package.pid for package in all_packages} - package_ids
 
     return render_template(
         "fragments/packages.html",
         packages=packages,
+        package_count=len(all_packages),
+        search=search,
         destination=destination,
         links=links,
         selected=selected,
+        expanded_out_of_sight=sorted(expanded & ids_out_of_sight),
     )
 
 
@@ -341,14 +341,14 @@ def packages_response(destination, message=None, keep_selection=True):
     return with_events(body, showToast={"message": str(message), "level": "info"})
 
 
-@bp.route("/fragments/packages/<any(queue,collector):destination>", endpoint="packages")
+@bp.route("/packages/<any(queue,collector):destination>", endpoint="packages")
 @fragment("LIST")
 def packages(destination):
-    return render_packages(destination)
+    return not_modified_or(render_packages(destination))
 
 
 @bp.route(
-    "/fragments/packages/<any(queue,collector):destination>/<action>",
+    "/packages/<any(queue,collector):destination>/<action>",
     methods=["POST"],
     endpoint="packages_action",
 )
@@ -367,7 +367,7 @@ def packages_action(destination, action):
 
 
 @bp.route(
-    "/fragments/packages/<any(queue,collector):destination>/<int:package_id>/<action>",
+    "/packages/<any(queue,collector):destination>/<int:package_id>/<action>",
     methods=["POST"],
     endpoint="package_action",
 )
@@ -381,7 +381,7 @@ def package_action(destination, package_id, action):
 
 
 @bp.route(
-    "/fragments/packages/<any(queue,collector):destination>/files/<int:file_id>/<action>",
+    "/packages/<any(queue,collector):destination>/files/<int:file_id>/<action>",
     methods=["POST"],
     endpoint="file_action",
 )
@@ -400,13 +400,12 @@ def render_edit_package_form(package_id, values, errors=()):
 
 
 @bp.route(
-    "/fragments/packages/<int:package_id>/edit",
+    "/packages/<int:package_id>/edit",
     methods=["GET", "POST"],
     endpoint="edit_package",
 )
 @fragment("MODIFY")
 def edit_package(package_id):
-    api = pyload_api()
     packages = api.get_packages_info(package_id)
     if not packages:
         flask.abort(404)
@@ -445,11 +444,42 @@ def edit_package(package_id):
     )
 
 
+def storage_folder():
+    return api.get_config_value("general", "storage_folder")
+
+
+@bp.route("/files/delete", methods=["POST"], endpoint="delete_file")
+@fragment("DELETE")
+def delete_file():
+    if not current_user.can("DOWNLOAD"):
+        return "Forbidden", 403
+
+    root = storage_folder()
+    path = flask.request.form.get("path", "")
+    try:
+        file_browser.delete(root, path)
+        log.info(f"User '{current_user.name}' deleted '{path}' in '{root}'")
+    except file_browser.OutsideStorageFolder:
+        flask.abort(403)
+    except FileNotFoundError:
+        pass
+
+    try:
+        listing = file_browser.list_folder(root, file_browser.parent_of(path))
+    except FileNotFoundError:
+        flask.abort(404)
+
+    return with_events(
+        render_template("fragments/files.html", listing=listing),
+        showToast={"message": _("Deleted"), "level": "info"},
+    )
+
+
 CAPTCHA_DIALOG = {"id": "captcha"}
 
 
 def waiting_captcha():
-    task = pyload_api().get_captcha_task()
+    task = api.get_captcha_task()
     return task if task.tid >= 0 else None
 
 
@@ -466,19 +496,19 @@ def captcha_response(closing_message=None):
     )
 
 
-@bp.route("/fragments/captcha", endpoint="captcha")
+@bp.route("/captcha", endpoint="captcha")
 @fragment("STATUS")
 def captcha():
     shown_task_id = flask.request.args.get("current", type=int)
     if shown_task_id is None:
         return captcha_response()
 
-    if pyload_api().get_captcha_task_status(shown_task_id):
+    if api.get_captcha_task_status(shown_task_id):
         return "", 204
     return captcha_response(_("The captcha is no longer waiting"))
 
 
-@bp.route("/fragments/captcha", methods=["POST"], endpoint="solve_captcha")
+@bp.route("/captcha", methods=["POST"], endpoint="solve_captcha")
 @fragment("STATUS")
 def solve_captcha():
     task_id = flask.request.form.get("task_id", type=int)
@@ -489,5 +519,5 @@ def solve_captcha():
     if not result:
         return captcha_response()
 
-    pyload_api().set_captcha_result(task_id, result)
+    api.set_captcha_result(task_id, result)
     return captcha_response(_("Captcha submitted"))

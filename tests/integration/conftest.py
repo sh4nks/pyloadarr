@@ -2,17 +2,19 @@
 Read more about conftest.py under: https://docs.pytest.org/en/stable/reference/fixtures.html
 """
 import logging
-import os
-import shutil
 import time
 from typing import Any, Callable
 
 import pytest
 
 from pyload.core import Core
-from pyload.webui.app.helpers import set_session
-from pyload.webui.app.login_throttle import EXTENSION_KEY as LOGIN_THROTTLE
-from pyload.webui.app.login_throttle import FailedLoginThrottle
+from pyload.webui.app import create_app
+from pyload.webui.app.auth import (
+    AUTH_TOKEN,
+    USER_ID,
+    FailedLoginThrottle,
+)
+from pyload.webui.app.extensions import api
 
 logger = logging.getLogger(__name__)
 
@@ -182,16 +184,17 @@ class RetryingTestClient:
 
 
 @pytest.fixture(scope="session")
-def pyload_core():
-    test_dir = os.path.dirname(__file__)
-    test_data_dir = os.path.join(test_dir, ".pyload_test_data")
-    try:
-        # Return to clean state before running tests
-        shutil.rmtree(test_data_dir, ignore_errors=True)
-    except (FileNotFoundError, PermissionError):
-        pass
-
-    core = Core(userdir=test_data_dir, tempdir=f"{test_data_dir}/tmp", storagedir=None, debug=True, reset=None, dry=False, api_spec=False)
+def pyload_core(tmp_path_factory):
+    userdir = tmp_path_factory.mktemp("pyload_userdir")
+    core = Core(
+        userdir=str(userdir),
+        tempdir=str(userdir / "tmp"),
+        storagedir=str(tmp_path_factory.mktemp("pyload_downloads")),
+        debug=True,
+        reset=None,
+        dry=False,
+        api_spec=False,
+    )
     yield core
 
 @pytest.fixture(scope="session")
@@ -209,6 +212,19 @@ def app(pyload_core):
 @pytest.fixture(scope="session")
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture
+def new_app(pyload_core):
+    def create(config_overrides=None):
+        return create_app(pyload_core, config_overrides)
+
+    return create
+
+
+@pytest.fixture
+def app_under_path_prefix(new_app):
+    return new_app({"APPLICATION_ROOT": "/pyload"})
 
 @pytest.fixture
 def resilient_client(client, app, monkeypatch):
@@ -250,7 +266,7 @@ def anonymous_client(app):
 
 @pytest.fixture(autouse=True)
 def no_failed_logins_from_earlier_tests(app):
-    app.extensions[LOGIN_THROTTLE] = FailedLoginThrottle()
+    app.extensions["login_throttle"] = FailedLoginThrottle()
 
 
 def open_default_user_session(app, client):
@@ -258,10 +274,10 @@ def open_default_user_session(app, client):
     The default login only leads to the set-password page, and the suite relies on
     the default password staying in place, so the session is written directly.
     """
-    with app.app_context():
-        user_info = app.config["PYLOAD_API"].check_auth(DEFAULT_USERNAME, DEFAULT_PASSWORD)
-    with client.session_transaction() as session:
-        set_session(user_info, session)
+    with client.session_transaction() as session, app.app_context():
+        user_id = api.check_auth(DEFAULT_USERNAME, DEFAULT_PASSWORD)["id"]
+        session[USER_ID] = user_id
+        session[AUTH_TOKEN] = api.pyload.db.get_user_login(user_id)["auth_token"]
 
 
 @pytest.fixture(scope="module")

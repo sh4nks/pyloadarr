@@ -6,6 +6,7 @@ use the installed one instead of a download of its own.
 """
 
 import base64
+import os
 import re
 import struct
 import threading
@@ -168,6 +169,11 @@ def toast(page, text):
     return page.locator("#toasts .toast", has_text=text)
 
 
+def skip_to_next_status_poll(page):
+    """Needs `page.clock.install()` before the page was opened."""
+    page.clock.fast_forward(STATUS_POLL_MS)
+
+
 def collector_order(pyload_core, package_ids):
     packages = sorted(pyload_core.api.get_collector(), key=lambda package: package.order)
     return [package.pid for package in packages if package.pid in package_ids]
@@ -304,19 +310,22 @@ def test_submit_button_has_the_focus_again_after_its_request(signed_in_page):
 
 
 def test_new_captcha_marks_the_tab_title_and_shows_a_toast(
-    signed_in_page, pyload_core, add_captcha
+    page, live_server, admin, pyload_core, add_captcha
 ):
-    page = signed_in_page
+    page.clock.install()
+    sign_in(page, live_server)
     expect(page).to_have_title("Dashboard - pyLoadarr")
 
     task = add_captcha()
+    skip_to_next_status_poll(page)
 
-    expect(page).to_have_title("(!) Dashboard - pyLoadarr", timeout=2 * STATUS_POLL_MS)
+    expect(page).to_have_title("(!) Dashboard - pyLoadarr", timeout=1000)
     expect(toast(page, "New Captcha Request")).to_be_visible()
 
     pyload_core.captcha_manager.remove_task(task)
+    skip_to_next_status_poll(page)
 
-    expect(page).to_have_title("Dashboard - pyLoadarr", timeout=2 * STATUS_POLL_MS)
+    expect(page).to_have_title("Dashboard - pyLoadarr", timeout=1000)
 
 
 def test_waiting_captcha_marks_the_tab_title_on_load(page, live_server, admin, add_captcha):
@@ -598,3 +607,309 @@ def test_copy_button_reports_the_copied_api_key(signed_in_page, live_server, adm
 
     expect(toast(page, "Copied!")).to_be_visible()
     assert page.evaluate("window.getSelection().toString()") == new_key.input_value()
+
+
+# polling
+
+
+COLLECTOR_FRAGMENT = "/fragments/packages/collector"
+
+
+def refresh_packages(page):
+    with page.expect_response(lambda response: COLLECTOR_FRAGMENT in response.url) as refresh:
+        page.evaluate("htmx.trigger(document.body, 'packagesChanged')")
+    return refresh.value
+
+
+def test_unchanged_refresh_leaves_the_page_alone_and_a_changed_one_updates_it(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    add_collector_package("nova-polled")
+    page.goto(f"{live_server}/collector")
+    assert refresh_packages(page).status == 200
+    page.evaluate("document.querySelector('#packages').dataset.untouched = 'yes'")
+
+    unchanged = refresh_packages(page)
+
+    assert unchanged.status == 304
+    assert unchanged.request.headers["if-none-match"]
+    expect(page.locator("#packages")).to_have_attribute("data-untouched", "yes")
+    expect(toast(page, "304")).to_have_count(0)
+
+    add_collector_package("nova-polled-later")
+    changed = refresh_packages(page)
+
+    assert changed.status == 200
+    expect(page.locator(".package-name", has_text="nova-polled-later")).to_be_visible()
+    expect(page.locator("#packages")).not_to_have_attribute("data-untouched", "yes")
+
+
+def test_refresh_after_a_failed_action_asks_for_everything(signed_in_page, live_server, add_collector_package):
+    page = signed_in_page
+    package_id = add_collector_package("nova-polled-failing")
+    page.goto(f"{live_server}/collector")
+    refresh_packages(page)
+    assert "if-none-match" in refresh_packages(page).request.headers
+    page.route("**/restart", lambda route: route.abort())
+    page.click(f"#package-toggle-{package_id}")
+    page.click(f"#package-restart-{package_id}")
+    expect(toast(page, "Server not reachable")).to_be_visible()
+
+    refresh = refresh_packages(page)
+
+    assert "if-none-match" not in refresh.request.headers
+    assert refresh.status == 200
+
+
+def test_search_narrows_the_packages_and_stays_through_a_refresh(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    add_collector_package("nova-apple")
+    add_collector_package("nova-banana")
+    page.goto(f"{live_server}/collector")
+    apple = page.locator(".package-name", has_text="nova-apple")
+    banana = page.locator(".package-name", has_text="nova-banana")
+
+    page.fill("#package-search", "APPLE")
+
+    expect(banana).to_have_count(0)
+    expect(apple).to_be_visible()
+    expect(page.locator("#package-matches")).to_contain_text("1 /")
+
+    refresh = refresh_packages(page)
+
+    assert "search=APPLE" in refresh.url
+    expect(banana).to_have_count(0)
+    expect(page.locator("#package-search")).to_have_value("APPLE")
+
+    page.fill("#package-search", "")
+
+    expect(banana).to_be_visible()
+    expect(page.locator("#package-matches")).to_have_count(0)
+
+
+def test_search_keeps_the_typed_text_and_the_focus_while_the_list_updates(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    add_collector_package("nova-typed")
+    page.goto(f"{live_server}/collector")
+    search = page.locator("#package-search")
+
+    search.press_sequentially("nova-ty", delay=120)
+
+    expect(search).to_have_value("nova-ty")
+    expect(search).to_be_focused()
+    expect(page.locator(".package-name", has_text="nova-typed")).to_be_visible()
+
+
+# files
+
+
+@pytest.fixture
+def storage_folder(pyload_core, tmp_path):
+    original = pyload_core.config.get("general", "storage_folder")
+    pyload_core.config.set("general", "storage_folder", str(tmp_path))
+    yield tmp_path
+    pyload_core.config.set("general", "storage_folder", original)
+
+
+def test_file_is_deleted_only_after_confirming(signed_in_page, live_server, storage_folder):
+    page = signed_in_page
+    (storage_folder / "package").mkdir()
+    (storage_folder / "package" / "doomed.bin").write_bytes(b"doomed")
+    (storage_folder / "package" / "kept.bin").write_bytes(b"kept")
+    page.goto(f"{live_server}/files?path=package")
+    delete_doomed = page.get_by_role("button", name="Delete: doomed.bin")
+    questions = []
+
+    def answer(dialog, accept):
+        questions.append(dialog.message)
+        dialog.accept() if accept else dialog.dismiss()
+
+    page.once("dialog", lambda dialog: answer(dialog, accept=False))
+    delete_doomed.click()
+
+    assert questions == ["Delete this file? doomed.bin"]
+    assert (storage_folder / "package" / "doomed.bin").exists()
+
+    page.once("dialog", lambda dialog: answer(dialog, accept=True))
+    delete_doomed.click()
+
+    expect(toast(page, "Deleted")).to_be_visible()
+    expect(page.locator(".file-name", has_text="doomed.bin")).to_have_count(0)
+    expect(page.locator(".file-name", has_text="kept.bin")).to_be_visible()
+    assert not (storage_folder / "package" / "doomed.bin").exists()
+    assert (storage_folder / "package" / "kept.bin").exists()
+
+
+def test_file_times_use_the_browser_time_zone(signed_in_page, live_server, storage_folder):
+    page = signed_in_page
+    changed = datetime(2031, 5, 6, 7, 8, tzinfo=ZoneInfo(BROWSER_TIME_ZONE))
+    (storage_folder / "timed.bin").write_bytes(b"timed")
+    os.utime(storage_folder / "timed.bin", (changed.timestamp(), changed.timestamp()))
+
+    page.goto(f"{live_server}/files")
+
+    assert page.locator("time[data-local-time]").text_content() == "2031-05-06 07:08"
+
+
+# captcha notifications
+
+
+NOTIFY_SETTING = "pyload.notifyAboutCaptchas"
+
+
+def stub_notifications(page, permission="default", answer="granted", setting=None):
+    """Replaces the browser's notifications by a recording stand-in and lets a test hide the page."""
+    remembered = f"localStorage.setItem('{NOTIFY_SETTING}', '{setting}');" if setting else ""
+    page.add_init_script(
+        f"""
+        {remembered}
+        window.shownNotifications = [];
+        window.Notification = class {{
+          static permission = "{permission}";
+          static requestPermission = async () => (Notification.permission = "{answer}");
+          constructor(title, options) {{
+            Object.assign(this, {{ title, ...options, listeners: {{}}, isClosed: false }});
+            window.shownNotifications.push(this);
+          }}
+          addEventListener(type, listener) {{ this.listeners[type] = listener; }}
+          close() {{ this.isClosed = true; }}
+        }};
+        Object.defineProperty(document, "visibilityState", {{
+          get: () => (window.isPageHidden ? "hidden" : "visible"),
+        }});
+        """
+    )
+
+
+def shown_notifications(page):
+    return page.evaluate(
+        "window.shownNotifications.map(({ title, body, isClosed }) => ({ title, body, isClosed }))"
+    )
+
+
+def test_hidden_page_notifies_about_a_new_captcha_and_opens_it_on_click(
+    page, live_server, admin, pyload_core, add_captcha
+):
+    stub_notifications(page, permission="granted", setting="on")
+    page.clock.install()
+    sign_in(page, live_server)
+    page.evaluate("window.isPageHidden = true")
+
+    task = add_captcha()
+    skip_to_next_status_poll(page)
+
+    wait_until(lambda: shown_notifications(page), timeout=1)
+    assert shown_notifications(page) == [
+        {"title": "Dashboard - pyLoadarr", "body": "New Captcha Request", "isClosed": False}
+    ]
+
+    page.evaluate("window.shownNotifications[0].listeners.click()")
+
+    expect(page.locator("#captcha-form")).to_be_visible()
+
+    pyload_core.captcha_manager.remove_task(task)
+    skip_to_next_status_poll(page)
+
+    wait_until(lambda: shown_notifications(page)[0]["isClosed"], timeout=1)
+
+
+def test_visible_page_shows_no_desktop_notification(page, live_server, admin, add_captcha):
+    stub_notifications(page, permission="granted", setting="on")
+    page.clock.install()
+    sign_in(page, live_server)
+
+    add_captcha()
+    skip_to_next_status_poll(page)
+
+    expect(toast(page, "New Captcha Request")).to_be_visible(timeout=1000)
+    assert shown_notifications(page) == []
+
+
+@pytest.mark.parametrize(
+    "permission, setting, watches",
+    [
+        ("granted", "on", True),
+        ("granted", None, False),
+        ("granted", "off", False),
+        ("default", "on", False),
+        ("denied", "on", False),
+    ],
+)
+def test_page_watches_in_background_only_with_permission_and_setting(
+    page, live_server, admin, permission, setting, watches
+):
+    stub_notifications(page, permission=permission, setting=setting)
+
+    sign_in(page, live_server)
+
+    assert page.evaluate("document.documentElement.hasAttribute('data-watch-in-background')") is watches
+
+
+def test_hidden_page_that_does_not_watch_neither_polls_nor_notifies(page, live_server, admin, add_captcha):
+    stub_notifications(page, permission="granted", setting="off")
+    page.clock.install()
+    sign_in(page, live_server)
+    page.evaluate("window.isPageHidden = true")
+    status_requests = []
+    page.on(
+        "request",
+        lambda request: status_requests.append(request) if "/fragments/status" in request.url else None,
+    )
+
+    add_captcha()
+    skip_to_next_status_poll(page)
+    page.wait_for_timeout(200)
+
+    assert status_requests == []
+    assert shown_notifications(page) == []
+
+
+def test_notify_choice_asks_the_browser_and_is_remembered(page, live_server, admin, add_captcha):
+    stub_notifications(page, answer="granted")
+    add_captcha()
+    sign_in(page, live_server)
+    page.click("#captcha-waiting")
+    choice = page.locator("[data-notify-about-captchas]")
+    expect(choice).to_be_visible()
+    expect(choice).not_to_be_checked()
+
+    choice.check()
+
+    expect(page.locator("html")).to_have_attribute("data-watch-in-background", "")
+    assert page.evaluate(f"localStorage.getItem('{NOTIFY_SETTING}')") == "on"
+    expect(choice).to_be_checked()
+
+    choice.uncheck()
+
+    expect(page.locator("html")).not_to_have_attribute("data-watch-in-background", "")
+    assert page.evaluate(f"localStorage.getItem('{NOTIFY_SETTING}')") == "off"
+
+
+def test_notify_choice_stays_off_when_the_browser_refuses(page, live_server, admin, add_captcha):
+    stub_notifications(page, answer="denied")
+    add_captcha()
+    sign_in(page, live_server)
+    page.click("#captcha-waiting")
+    choice = page.locator("[data-notify-about-captchas]")
+
+    choice.click()
+
+    expect(toast(page, "The browser does not allow notifications from this page.")).to_be_visible()
+    expect(choice).not_to_be_checked()
+    assert page.evaluate(f"localStorage.getItem('{NOTIFY_SETTING}')") == "off"
+
+
+def test_notify_choice_is_hidden_where_the_browser_cannot_notify(page, live_server, admin, add_captcha):
+    page.add_init_script("delete window.Notification;")
+    add_captcha()
+    sign_in(page, live_server)
+
+    page.click("#captcha-waiting")
+
+    expect(page.locator("#captcha-form")).to_be_visible()
+    expect(page.locator("[data-notify-choice]")).to_be_hidden()

@@ -327,6 +327,38 @@ class UserDatabaseMethods:
         }
 
     @style.queue
+    def get_user_login(self, user_id):
+        """
+        What a login session needs to know about its user, read in one query.
+
+        The auth token changes whenever the password changes, so a session
+        that stored it can tell it has to end.
+
+        Parameters:
+            user_id (int): ID of the user.
+
+        Returns:
+            dict | None: Keys id, name, role, permission and auth_token, or
+                         None if the user does not exist.
+        """
+        self.c.execute(
+            "SELECT id, name, role, permission, password FROM users WHERE id=?",
+            (user_id,),
+        )
+        r = self.c.fetchone()
+        if not r:
+            return None
+        digest = hashes.Hash(hashes.SHA256())
+        digest.update(str(r[4]).encode())
+        return {
+            "id": r[0],
+            "name": r[1],
+            "role": r[2],
+            "permission": r[3],
+            "auth_token": digest.finalize().hex(),
+        }
+
+    @style.queue
     def remove_user(self, username):
         """
         Delete a user from the database.

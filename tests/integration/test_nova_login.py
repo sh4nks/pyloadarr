@@ -1,12 +1,13 @@
 import base64
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from pyload.webui.app import login_throttle
+from pyload.webui.app import auth
 
-MAX_FAILURES = login_throttle.MAX_FAILURES
-WINDOW_SECONDS = login_throttle.WINDOW_SECONDS
+MAX_FAILURES = auth.MAX_FAILURES
+WINDOW_SECONDS = auth.WINDOW_SECONDS
 
 
 @pytest.fixture
@@ -29,9 +30,9 @@ def default_login(pyload_core, user, monkeypatch):
 
 @pytest.fixture
 def clock(monkeypatch):
-    fake = SimpleNamespace(now=1000.0)
+    fake = SimpleNamespace(now=1000.0, time=time.time)
     fake.monotonic = lambda: fake.now
-    monkeypatch.setattr(login_throttle, "time", fake)
+    monkeypatch.setattr(auth, "time", fake)
     return fake
 
 

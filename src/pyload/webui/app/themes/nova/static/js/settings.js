@@ -66,21 +66,6 @@ document.body.addEventListener("click", async (event) => {
   }
 });
 
-function twoDigits(number) {
-  return String(number).padStart(2, "0");
-}
-
-function formatInBrowserTimeZone(date) {
-  const day = [date.getFullYear(), twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join("-");
-  return `${day} ${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
-}
-
-document.body.addEventListener("htmx:afterSettle", () => {
-  document.querySelectorAll("time[data-local-time]").forEach((time) => {
-    time.textContent = formatInBrowserTimeZone(new Date(time.dateTime));
-  });
-});
-
 document.body.addEventListener("htmx:configRequest", (event) => {
   event.detail.elt.querySelectorAll?.("input[data-epoch-milliseconds][name]").forEach((input) => {
     if (input.value) {

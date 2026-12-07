@@ -8,171 +8,161 @@
 #            \/
 
 import os
+from functools import cache
 
 import flask
 import jinja2
+from flask_wtf.csrf import CSRFError
+from werkzeug.local import LocalProxy
+from werkzeug.middleware.dispatcher import DispatcherMiddleware
 from werkzeug.middleware.proxy_fix import ProxyFix
-from werkzeug.serving import WSGIRequestHandler
 
-from .blueprints import BLUEPRINTS
-from .config import get_default_config
-from .extensions import EXTENSIONS, THEMES
-from .filters import TEMPLATE_FILTERS
-from .globals import TEMPLATE_GLOBALS
-from .handlers import ERROR_HANDLERS
-from .helpers import clear_all_user_sessions
-from .login_throttle import EXTENSION_KEY as LOGIN_THROTTLE, FailedLoginThrottle
-from .processors import CONTEXT_PROCESSORS
+from pyload import APPID
+from pyload.core.api import Perms
+from pyload.core.utils import format
+
+from .auth import FailedLoginThrottle, current_user
+from .blueprints import api_bp, app_bp, cnl_bp, fragments_bp, settings_fragments_bp
+from .config import flask_config
+from .extensions import api, babel, compress, csrf, session, themes
+from .helpers import JSONProvider, has_service, render_template
 
 
-#: flask app singleton?
-class App:
-    JINJA_TEMPLATE_GLOBALS = TEMPLATE_GLOBALS
-    JINJA_TEMPLATE_FILTERS = TEMPLATE_FILTERS
-    JINJA_CONTEXT_PROCESSORS = CONTEXT_PROCESSORS
-    FLASK_ERROR_HANDLERS = ERROR_HANDLERS
-    FLASK_BLUEPRINTS = BLUEPRINTS
-    FLASK_EXTENSIONS = EXTENSIONS
-    FLASK_THEMES = THEMES
+def create_app(core, config_overrides=None):
+    app = flask.Flask(__name__)
 
-    @classmethod
-    def _configure_config(cls, app, develop):
-        conf_obj = get_default_config(develop)
-        app.config.from_object(conf_obj)
+    configure_app(app, core, config_overrides)
+    configure_extensions(app, core)
+    configure_blueprints(app)
+    configure_template_filters(app)
+    configure_context_processors(app)
+    configure_before_handlers(app)
+    configure_after_handlers(app)
+    configure_errorhandlers(app)
 
-    @classmethod
-    def _configure_blueprints(cls, app, path_prefix):
-        for blueprint in cls.FLASK_BLUEPRINTS:
-            url_prefix = path_prefix if not blueprint.url_prefix else None
-            app.register_blueprint(blueprint, url_prefix=url_prefix)
+    return app
 
-    @classmethod
-    def _configure_extensions(cls, app):
-        for extension in cls.FLASK_EXTENSIONS:
-            extension.init_app(app)
 
-    @classmethod
-    def _configure_themes(cls, app, path_prefix=""):
-        for theme in cls.FLASK_THEMES:
-            theme.init_app(app, path_prefix)
+def configure_app(app, core, config_overrides):
+    app.logger = core.log.getChild("webui")
+    app.json = JSONProvider(app)
 
-    @classmethod
-    def _configure_handlers(cls, app):
-        """
-        Register app handlers.
-        """
-        for exc, fn in cls.FLASK_ERROR_HANDLERS:
-            app.register_error_handler(exc, fn)
+    app.config.from_mapping(flask_config(core))
+    app.config.from_prefixed_env("PYLOADARR")
+    app.config.update(config_overrides or {})
 
-        @app.after_request
-        def set_security_headers(response):
-            if not app.config["PYLOAD_API"].get_config_value("webui", "allow_iframe"):
-                response.headers["Content-Security-Policy"] = "frame-ancestors 'self';"
-                response.headers["X-Frame-Options"] = "SAMEORIGIN"
-            response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-            response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
-            if app.config["PYLOAD_API"].get_config_value("webui", "use_ssl"):
-                response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-            return response
+    configure_proxy_fix(app, app.config["TRUSTED_PROXY_COUNT"])
+    configure_path_prefix(app)
 
-    @classmethod
-    def _configure_json_encoding(cls, app):
-        try:
-            from .helpers import JSONProvider
-            app.json = JSONProvider(app)
+    jinja_cache = os.path.join(core.api.get_cachedir(), "jinja")
+    os.makedirs(jinja_cache, exist_ok=True)
 
-        except ImportError:
-            from .helpers import JSONEncoder
-            app.json_encoder = JSONEncoder
+    # NOTE: enable auto escape for all file extensions (including .js)
+    #       maybe this will break .txt rendering, but we don't render this kind of files actually
+    #       that does not change 'default_for_string=False' (by default)
+    app.jinja_env.autoescape = jinja2.select_autoescape(default=True)
+    app.jinja_env.bytecode_cache = jinja2.FileSystemBytecodeCache(jinja_cache)
 
-    @classmethod
-    def _configure_templating(cls, app):
-        tempdir = app.config["PYLOAD_API"].get_cachedir()
-        cache_path = os.path.join(tempdir, "jinja")
 
-        os.makedirs(cache_path, exist_ok=True)
+def configure_proxy_fix(app, trusted_proxy_count):
+    if trusted_proxy_count < 0:
+        raise ValueError("Trusted proxy count must not be negative")
 
-        app.create_jinja_environment()
+    if trusted_proxy_count:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxy_count)
 
-        # NOTE: enable auto escape for all file extensions (including .js)
-        #       maybe this will break .txt rendering, but we don't render this kind of files actually
-        #       that does not change 'default_for_string=False' (by default)
-        app.jinja_env.autoescape = jinja2.select_autoescape(default=True)
-        app.jinja_env.bytecode_cache = jinja2.FileSystemBytecodeCache(cache_path)
 
-        for fn in cls.JINJA_TEMPLATE_FILTERS:
-            app.add_template_filter(fn)
+def configure_path_prefix(app):
+    """
+    Serve the app under its path prefix, while Click'N'Load, which browsers
+    only look for at the root, stays there.
+    """
+    path_prefix = app.config["APPLICATION_ROOT"].rstrip("/")
+    if path_prefix:
+        app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {path_prefix: app.wsgi_app})
 
-        for fn in cls.JINJA_TEMPLATE_GLOBALS:
-            app.add_template_global(fn)
 
-        for fn in cls.JINJA_CONTEXT_PROCESSORS:
-            app.context_processor(fn)
+def configure_extensions(app, core):
+    app.extensions["pyload_api"] = core.api
+    app.extensions["login_throttle"] = FailedLoginThrottle()
 
-    @classmethod
-    def _configure_session(cls, app, path_prefix):
-        api = app.config["PYLOAD_API"]
+    babel.init_app(app)
+    compress.init_app(app)
+    csrf.init_app(app)
+    session.init_app(app)
+    themes.init_app(app, app_identifier=APPID, theme_url_prefix="/web/_themes")
 
-        api.set_session_invalidator(lambda user: clear_all_user_sessions(user))
 
-        use_ssl = api.get_config_value("webui", "use_ssl")
-        webui_port = api.get_config_value("webui", "port")
-        cookie_prefix = f"{'' if use_ssl is False else '__Host-' if path_prefix == r'/' else '__Secure-'}"
-        session_cookie_name = f"{cookie_prefix}pyload_session_{webui_port}"
-        session_storage_path = os.path.join(api.get_userdir(), "data", "flask")
-        os.makedirs(session_storage_path, exist_ok=True)
+def configure_blueprints(app):
+    app.register_blueprint(app_bp)
+    app.register_blueprint(api_bp)
+    app.register_blueprint(cnl_bp)
+    app.register_blueprint(fragments_bp)
+    app.register_blueprint(settings_fragments_bp)
 
-        app.config["SESSION_FILE_DIR"] = session_storage_path
-        app.config["SESSION_TYPE"] = "filesystem"
-        app.config["SESSION_COOKIE_NAME"] = session_cookie_name
-        app.config["SESSION_COOKIE_PATH"] = path_prefix
-        app.config["SESSION_COOKIE_HTTPONLY"] = True
-        app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-        app.config["SESSION_COOKIE_SECURE"] = use_ssl
-        app.config["SESSION_PERMANENT"] = False
-        app.config["SESSION_REFRESH_EACH_REQUEST"] = False
 
-        session_lifetime = max(api.get_config_value("webui", "session_lifetime"), 1) * 60
-        app.config["PERMANENT_SESSION_LIFETIME"] = session_lifetime
+def configure_template_filters(app):
+    app.jinja_env.filters["formatsize"] = format.size
+    app.jinja_env.globals["has_service"] = has_service
 
-    @classmethod
-    def _configure_api(cls, app, pycore):
-        app.config["PYLOAD_API"] = pycore.api
 
-    @classmethod
-    def _configure_proxy_fix(cls, app, trusted_proxy_count):
-        if trusted_proxy_count < 0:
-            raise ValueError("Trusted proxy count must not be negative")
+def configure_context_processors(app):
+    @app.context_processor
+    def inject_user():
+        return {
+            "user": current_user,
+            "perms": {
+                name: current_user.can(name) for name in [*Perms.__members__, "ADMIN"]
+            },
+        }
 
-        if trusted_proxy_count:
-            app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxy_count)
+    @app.context_processor
+    def inject_server_status():
+        if not current_user.is_authenticated:
+            return {"status": {}}
 
-    @classmethod
-    def _configure_login_throttle(cls, app):
-        app.extensions[LOGIN_THROTTLE] = FailedLoginThrottle()
+        read_when_rendered = LocalProxy(cache(api.status_server))
+        return {"status": read_when_rendered}
 
-    @classmethod
-    def _configure_logging(cls, app, pycore):
-        # Inject our custom logger
-        app.logger = pycore.log.getChild("webui")
 
-    def __new__(cls, pycore, develop=False, path_prefix=None):
-        app = flask.Flask(__name__, static_url_path=f"{path_prefix or ''}/static")
+def configure_before_handlers(app):
+    @app.before_request
+    def enforce_path_prefix():
+        path_prefix = app.config["APPLICATION_ROOT"].rstrip("/")
+        is_under_prefix = flask.request.script_root == path_prefix
+        if not is_under_prefix and flask.request.blueprint != cnl_bp.name:
+            flask.abort(404)
 
-        cls._configure_logging(app, pycore)
-        cls._configure_api(app, pycore)
-        cls._configure_config(app, develop)
-        cls._configure_proxy_fix(app, pycore.config.get("webui", "trusted_proxies"))
-        cls._configure_templating(app)
-        cls._configure_json_encoding(app)
-        cls._configure_session(app, path_prefix or r"/")
-        cls._configure_blueprints(app, path_prefix)
-        cls._configure_extensions(app)
-        cls._configure_login_throttle(app)
-        cls._configure_themes(app, path_prefix or "")
-        cls._configure_handlers(app)
 
-        WSGIRequestHandler.protocol_version = "HTTP/1.1"
+def configure_after_handlers(app):
+    @app.after_request
+    def set_security_headers(response):
+        if not api.get_config_value("webui", "allow_iframe"):
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'self';"
+            response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
+        if flask.request.is_secure:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
 
-        return app
+
+def configure_errorhandlers(app):
+    @app.errorhandler(CSRFError)
+    def csrf_token_invalid(error):
+        app.logger.debug(f"CSRF Error: {error.description}")
+        if flask.request.is_json:
+            return flask.jsonify({"error": "CSRF token is invalid"}), 400
+        return "CSRF token is invalid", 400
+
+    @app.errorhandler(404)
+    def page_not_found(error):
+        app.logger.debug(f"Error 404 - Requested URL: {flask.request.base_url}")
+        messages = [f"Error {error.code}: {error.description}"]
+        return render_template("error.html", messages=messages), 404
+
+    @app.errorhandler(500)
+    def server_error_page(error):
+        messages = ["Error: exception occurred while processing the request"]
+        return render_template("error.html", messages=messages), 500

@@ -8,21 +8,16 @@ from flask_babelplus import gettext as _
 from pyload.core.api import Role
 from pyload.core.utils import format
 
-from ..helpers import get_permission, permlist, render_template, set_permission
-from .fragments_blueprint import (
-    fragment,
-    opening_dialog,
-    pyload_api,
-    send_fresh_csrf_token,
-    with_events,
-)
+from ..auth import current_user, get_permission, permlist, set_permission
+from ..config import RESTART_ONLY_WEBUI_OPTIONS
+from ..extensions import api
+from ..helpers import render_template
+from ..htmx import fragment, opening_dialog, send_fresh_csrf_token, with_events
 
-bp = flask.Blueprint("settings_fragments", __name__)
+bp = flask.Blueprint("settings_fragments", __name__, url_prefix="/fragments")
 bp.after_request(send_fresh_csrf_token)
 
 SETTINGS_DIALOG = "settings-dialog"
-SECTION_META_KEYS = ("desc", "outline")
-PATH_KINDS = ("folder", "file")
 
 
 def toast(message, level="info"):
@@ -36,7 +31,6 @@ def closing_dialog(message, **events):
 
 
 def config_section(category, section):
-    api = pyload_api()
     if category == "core":
         config = api.get_config_dict()
     else:
@@ -51,8 +45,14 @@ def section_options(section_data):
     return {
         name: option
         for name, option in section_data.items()
-        if name not in SECTION_META_KEYS
+        if name not in ("desc", "outline")
     }
+
+
+def options_read_only_at_startup(category, section):
+    if (category, section) == ("core", "webui"):
+        return RESTART_ONLY_WEBUI_OPTIONS
+    return frozenset()
 
 
 def render_config_section(category, section, rejected=()):
@@ -64,12 +64,13 @@ def render_config_section(category, section, rejected=()):
         description=section_data.get("desc", section),
         outline=section_data.get("outline"),
         options=section_options(section_data),
+        restart_only=options_read_only_at_startup(category, section),
         rejected=rejected,
     )
 
 
 @bp.route(
-    "/fragments/settings/<any(core,plugin):category>/<section>",
+    "/settings/<any(core,plugin):category>/<section>",
     endpoint="config_section",
 )
 @fragment("SETTINGS")
@@ -87,20 +88,19 @@ def is_stored_value(option, submitted):
     if str(submitted) == str(option["value"]):
         return True
     try:
-        as_stored = pyload_api().pyload.config.cast(option["type"], submitted)
+        as_stored = api.pyload.config.cast(option["type"], submitted)
     except (TypeError, ValueError):
         return False
     return as_stored == option["value"]
 
 
 @bp.route(
-    "/fragments/settings/<any(core,plugin):category>/<section>",
+    "/settings/<any(core,plugin):category>/<section>",
     methods=["POST"],
     endpoint="save_config_section",
 )
 @fragment("SETTINGS")
 def save_config_section(category, section):
-    api = pyload_api()
     options = section_options(config_section(category, section))
 
     changed = {}
@@ -163,14 +163,14 @@ def directory_entries(directory, include_files):
     )
 
 
-@bp.route("/fragments/paths", endpoint="paths")
+@bp.route("/paths", endpoint="paths")
 @fragment("SETTINGS")
 def paths():
     kind = flask.request.args.get("kind")
-    if kind not in PATH_KINDS:
+    if kind not in ("folder", "file"):
         flask.abort(400)
 
-    start = flask.request.args.get("path") or pyload_api().get_config_value(
+    start = flask.request.args.get("path") or api.get_config_value(
         "general", "storage_folder"
     )
     directory = nearest_directory(start)
@@ -229,13 +229,13 @@ def render_accounts(refresh=False):
             "valid_until": describe_validity(account.validuntil),
             **editable_options(account),
         }
-        for account in pyload_api().get_accounts(refresh)
+        for account in api.get_accounts(refresh)
     ]
     accounts.sort(key=lambda account: (account["type"].lower(), account["login"]))
     return render_template("fragments/accounts.html", accounts=accounts)
 
 
-@bp.route("/fragments/accounts", endpoint="accounts")
+@bp.route("/accounts", endpoint="accounts")
 @fragment("ACCOUNTS")
 def accounts():
     return render_accounts(refresh="refresh" in flask.request.args)
@@ -244,22 +244,21 @@ def accounts():
 def render_account_form(values, errors=()):
     return render_template(
         "fragments/account_form.html",
-        types=sorted(pyload_api().get_account_types(), key=str.lower),
+        types=sorted(api.get_account_types(), key=str.lower),
         values=values,
         errors=errors,
     )
 
 
-@bp.route("/fragments/accounts/new", endpoint="new_account")
+@bp.route("/accounts/new", endpoint="new_account")
 @fragment("ACCOUNTS")
 def new_account():
     return opening_dialog(render_account_form({}), SETTINGS_DIALOG)
 
 
-@bp.route("/fragments/accounts", methods=["POST"], endpoint="add_account")
+@bp.route("/accounts", methods=["POST"], endpoint="add_account")
 @fragment("ACCOUNTS")
 def add_account():
-    api = pyload_api()
     form = flask.request.form
     account_type = form.get("type", "")
     login = form.get("login", "").strip()
@@ -288,10 +287,9 @@ def changed_options(stored, time_window, limit_dl):
     return options
 
 
-@bp.route("/fragments/accounts/update", methods=["POST"], endpoint="update_accounts")
+@bp.route("/accounts/update", methods=["POST"], endpoint="update_accounts")
 @fragment("ACCOUNTS")
 def update_accounts():
-    api = pyload_api()
     form = flask.request.form
     columns = [
         form.getlist(name) for name in ("type", "login", "password", "time", "limit_dl")
@@ -315,22 +313,18 @@ def update_accounts():
     return with_events(render_accounts(), showToast=toast(_("Accounts saved")))
 
 
-@bp.route("/fragments/accounts/delete", methods=["POST"], endpoint="delete_account")
+@bp.route("/accounts/delete", methods=["POST"], endpoint="delete_account")
 @fragment("ACCOUNTS")
 def delete_account():
     form = flask.request.form
-    pyload_api().remove_account(
+    api.remove_account(
         form.get("delete_type", ""), form.get("delete_login", "")
     )
     return render_accounts()
 
 
-def current_user_name():
-    return flask.session.get("name")
-
-
 def find_user(user_id):
-    user = pyload_api().get_all_userdata().get(user_id)
+    user = api.get_all_userdata().get(user_id)
     if user is None:
         flask.abort(404)
     return user
@@ -342,10 +336,10 @@ def render_users():
             "id": user.id,
             "name": user.name,
             "is_admin": user.role == Role.ADMIN,
-            "is_current": user.name == current_user_name(),
+            "is_current": user.name == current_user.name,
             "perms": get_permission(user.permission),
         }
-        for user in pyload_api().get_all_userdata().values()
+        for user in api.get_all_userdata().values()
     ]
     users.sort(key=lambda user: user["name"].lower())
     return render_template("fragments/users.html", users=users, permlist=permlist())
@@ -356,7 +350,7 @@ def submitted_permission():
     return set_permission({name: True for name in granted})
 
 
-@bp.route("/fragments/users", endpoint="users")
+@bp.route("/users", endpoint="users")
 @fragment("ADMIN")
 def users():
     return render_users()
@@ -372,7 +366,7 @@ def render_user_form(values, errors=()):
     )
 
 
-@bp.route("/fragments/users/new", endpoint="new_user")
+@bp.route("/users/new", endpoint="new_user")
 @fragment("ADMIN")
 def new_user():
     return opening_dialog(render_user_form({}), SETTINGS_DIALOG)
@@ -386,7 +380,7 @@ def password_errors(password, repeated_password):
     return []
 
 
-@bp.route("/fragments/users", methods=["POST"], endpoint="add_user")
+@bp.route("/users", methods=["POST"], endpoint="add_user")
 @fragment("ADMIN")
 def add_user():
     form = flask.request.form
@@ -400,38 +394,38 @@ def add_user():
         return render_user_form(form, errors)
 
     role = Role.ADMIN if "admin" in form else Role.USER
-    if not pyload_api().add_user(name, password, role, submitted_permission()):
+    if not api.add_user(name, password, role, submitted_permission()):
         return render_user_form(form, [_("This user already exists.")])
 
     return closing_dialog(_("User added"), usersChanged=True)
 
 
 @bp.route(
-    "/fragments/users/<int:user_id>/permissions",
+    "/users/<int:user_id>/permissions",
     methods=["POST"],
     endpoint="set_user_permissions",
 )
 @fragment("ADMIN")
 def set_user_permissions(user_id):
     user = find_user(user_id)
-    keeps_own_admin_role = user.name == current_user_name() and user.role == Role.ADMIN
+    keeps_own_admin_role = user.name == current_user.name and user.role == Role.ADMIN
     is_admin = "admin" in flask.request.form or keeps_own_admin_role
     role = Role.ADMIN if is_admin else Role.USER
 
-    pyload_api().set_user_permission(user.name, submitted_permission(), role)
+    api.set_user_permission(user.name, submitted_permission(), role)
     return with_events(render_users(), showToast=toast(_("User saved")))
 
 
 @bp.route(
-    "/fragments/users/<int:user_id>/delete", methods=["POST"], endpoint="delete_user"
+    "/users/<int:user_id>/delete", methods=["POST"], endpoint="delete_user"
 )
 @fragment("ADMIN")
 def delete_user(user_id):
     user = find_user(user_id)
-    if user.name == current_user_name():
+    if user.name == current_user.name:
         flask.abort(403)
 
-    pyload_api().remove_user(user.name)
+    api.remove_user(user.name)
     return render_users()
 
 
@@ -440,7 +434,7 @@ def render_password_form(user, errors=()):
 
 
 @bp.route(
-    "/fragments/users/<int:user_id>/password",
+    "/users/<int:user_id>/password",
     methods=["GET", "POST"],
     endpoint="change_password",
 )
@@ -456,7 +450,7 @@ def change_password(user_id):
     if errors:
         return render_password_form(user, errors)
 
-    changed = pyload_api().change_password(
+    changed = api.change_password(
         user.name, form.get("current_password", ""), new_password
     )
     if not changed:
@@ -490,7 +484,7 @@ def render_apikeys(user, errors=(), new_key=None, values=None):
             "expires": describe_timestamp(key["expires_at"], _("Never")),
             "last_used": describe_timestamp(key["last_used"], _("Never")),
         }
-        for key in pyload_api().get_apikeys(user.name).get("data", [])
+        for key in api.get_apikeys(user.name).get("data", [])
     ]
     return render_template(
         "fragments/apikeys.html",
@@ -502,14 +496,14 @@ def render_apikeys(user, errors=(), new_key=None, values=None):
     )
 
 
-@bp.route("/fragments/users/<int:user_id>/apikeys", endpoint="apikeys")
+@bp.route("/users/<int:user_id>/apikeys", endpoint="apikeys")
 @fragment("ADMIN")
 def apikeys(user_id):
     return opening_dialog(render_apikeys(find_user(user_id)), SETTINGS_DIALOG)
 
 
 @bp.route(
-    "/fragments/users/<int:user_id>/apikeys",
+    "/users/<int:user_id>/apikeys",
     methods=["POST"],
     endpoint="generate_apikey",
 )
@@ -525,7 +519,7 @@ def generate_apikey(user_id):
     if to_server_time(expires) is None:
         return render_apikeys(user, [_("Enter a valid expiry date.")], values=form)
 
-    result = pyload_api().generate_apikey(
+    result = api.generate_apikey(
         user.name, form.get("password", ""), name, expires
     )
     if not result["success"]:
@@ -535,12 +529,12 @@ def generate_apikey(user_id):
 
 
 @bp.route(
-    "/fragments/users/<int:user_id>/apikeys/<int:key_id>/delete",
+    "/users/<int:user_id>/apikeys/<int:key_id>/delete",
     methods=["POST"],
     endpoint="delete_apikey",
 )
 @fragment("ADMIN")
 def delete_apikey(user_id, key_id):
     user = find_user(user_id)
-    pyload_api().delete_apikey(user.name, key_id)
+    api.delete_apikey(user.name, key_id)
     return render_apikeys(user)

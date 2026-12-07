@@ -47,6 +47,9 @@
   <input type="text" id="{{ field_id }}" name="{{ name }}" value="{{ option.value }}">
   {% endif %}
   {% endif %}
+  {% if name in restart_only %}
+  <p class="hint">{{ _('Takes effect after a restart.') }}</p>
+  {% endif %}
   {% endfor %}
 
   <div class="dialog-actions">

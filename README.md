@@ -91,15 +91,15 @@ Extra dependencies are non-essential packages that enable additional features.
 
 ## Docker
 
-The `Docker Image` workflow publishes the image to the GitHub Container Registry of the
-repository it runs in, as `ghcr.io/<OWNER>/<REPOSITORY>`, with these tags:
+The `Docker Image` workflow publishes the image to the GitHub Container Registry as
+`ghcr.io/sh4nks/pyloadarr`, with these tags:
 
 -   `develop` and `main`: the newest build of that branch.
 -   a version such as `0.5.0b3`, and `latest`: a release, built from the git tag `v<version>`.
 
 To get it, type:
 
-    docker pull ghcr.io/<OWNER>/<REPOSITORY>:develop
+    docker pull ghcr.io/sh4nks/pyloadarr:develop
 
 To build the image yourself from a checkout of this repository instead:
 
@@ -126,6 +126,13 @@ The image checks its own health by requesting `http://127.0.0.1:8000/robots.txt`
 the container. If you change the port, turn on HTTPS or set a path prefix in the web
 interface settings, that request fails and Docker reports the container as unhealthy; add
 `--no-healthcheck` when you create the container in that case.
+
+### Environment Overrides
+
+Flask settings of the web interface can be overridden with environment variables that
+start with `PYLOADARR_`. They are meant for facts about the deployment that pyLoadarr
+cannot know itself. For example, when a reverse proxy terminates HTTPS, mark the session
+cookie as secure with `-e PYLOADARR_SESSION_COOKIE_SECURE=true`.
 
 ### Start Container
 

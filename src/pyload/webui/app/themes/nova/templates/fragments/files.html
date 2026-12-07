@@ -1,0 +1,74 @@
+<section id="files" class="card file-browser" aria-label="{{ _('Files') }}">
+  <nav class="breadcrumbs" aria-label="{{ _('Folder') }}">
+    {% if listing.crumbs %}
+    <a href="{{ url_for('app.files') }}">{{ _('Download folder') }}</a>
+    {% for crumb in listing.crumbs %}
+    <span aria-hidden="true">/</span>
+    {% if loop.last %}
+    <span aria-current="page">{{ crumb.name }}</span>
+    {% else %}
+    <a href="{{ url_for('app.files', path=crumb.path) }}">{{ crumb.name }}</a>
+    {% endif %}
+    {% endfor %}
+    {% else %}
+    <span aria-current="page">{{ _('Download folder') }}</span>
+    {% endif %}
+  </nav>
+
+  {% if listing.entries %}
+  <div class="table-scroll">
+    <table class="table file-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ _('Name') }}</th>
+          <th scope="col">{{ _('Size') }}</th>
+          <th scope="col" class="file-changed">{{ _('Changed') }}</th>
+          {% if perms.DELETE %}
+          <th scope="col"><span class="visually-hidden">{{ _('Actions') }}</span></th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in listing.entries %}
+        <tr id="entry-{{ loop.index }}">
+          <td class="file-name">
+            {% if entry.path is none %}
+            <span>{{ entry.name }}</span>
+            {% elif entry.is_folder %}
+            <a class="folder" href="{{ url_for('app.files', path=entry.path) }}">{{ entry.name }}</a>
+            {% else %}
+            <a class="file" href="{{ url_for('app.get_file', path=entry.path) }}" download>{{ entry.name }}</a>
+            {% endif %}
+          </td>
+          <td>
+            {% if entry.is_folder %}
+            {% if entry.item_count is not none %}{{ ngettext('%(num)d item', '%(num)d items', entry.item_count) }}{% endif %}
+            {% else %}
+            {{ entry.size|formatsize }}
+            {% endif %}
+          </td>
+          <td class="file-changed">
+            <time datetime="{{ entry.modified.isoformat(timespec='seconds') }}" data-local-time>{{ entry.modified.strftime('%Y-%m-%d %H:%M') }} UTC</time>
+          </td>
+          {% if perms.DELETE %}
+          <td class="file-actions">
+            {% if entry.path is not none %}
+            <button type="button" id="delete-entry-{{ loop.index }}" class="button button-small button-danger"
+              aria-label="{{ _('Delete') }}: {{ entry.name }}"
+              hx-post="{{ url_for('fragments.delete_file') }}" hx-vals='{{ {"path": entry.path}|tojson }}'
+              hx-target="#files" hx-swap="morph:outerHTML"
+              hx-confirm="{{ _('Delete this folder and everything in it?') if entry.is_folder else _('Delete this file?') }} {{ entry.name }}">{{ _('Delete') }}</button>
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif listing.crumbs %}
+  <p class="hint">{{ _('No files in this folder') }}</p>
+  {% else %}
+  <p class="empty">{{ _('No downloaded files yet') }}</p>
+  {% endif %}
+</section>

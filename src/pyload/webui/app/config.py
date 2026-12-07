@@ -1,46 +1,95 @@
-from pyload.core.utils.misc import random_string
+import os
+import secrets
+
+from cachelib.file import FileSystemCache
+
+MEBIBYTE = 1024 * 1024
+
+#: pyLoad options of the "webui" section that are only read when the web
+#: interface starts; every other option is read from the core on each request.
+RESTART_ONLY_WEBUI_OPTIONS = frozenset(
+    {
+        "enabled",
+        "use_ssl",
+        "develop",
+        "ssl_certfile",
+        "ssl_keyfile",
+        "ssl_certchain",
+        "host",
+        "port",
+        "prefix",
+        "session_lifetime",
+        "trusted_proxies",
+    }
+)
 
 
-def get_default_config(develop):
-    return DevelopmentConfig if develop else ProductionConfig
+def stored_secret_key(userdir):
+    """
+    The key survives restarts so that sessions and CSRF tokens do too.
+    """
+    path = os.path.join(userdir, "data", "webui_secret_key")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        descriptor = os.open(
+            path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+        )
+    except FileExistsError:
+        with open(path) as file:
+            key = file.read().strip()
+        if key:
+            return key
+        descriptor = os.open(path, os.O_WRONLY | os.O_TRUNC)
+
+    key = secrets.token_hex(32)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(key)
+    return key
 
 
-class BaseConfig:
-    DEBUG = False
-    TESTING = False
-    SESSION_COOKIE_SAMESITE = "Lax"
-    MAX_CONTENT_LENGTH = 16 * 1024 * 1024  #: 16 Megabytes
-    WTF_CSRF_TIME_LIMIT = None
-    #: Extensions
-    # BCRYPT_LOG_ROUNDS = 13
-    # DEBUG_TB_ENABLED = False
-    DEBUG_TB_INTERCEPT_REDIRECTS = False
-    CACHE_DEFAULT_TIMEOUT = 300
-    # SESSION_TYPE = "filesystem"
+def session_cookie_name(use_ssl, path_prefix, port):
+    if not use_ssl:
+        security_prefix = ""
+    elif path_prefix:
+        security_prefix = "__Secure-"
+    else:
+        security_prefix = "__Host-"
+    return f"{security_prefix}pyload_session_{port}"
 
 
-class ProductionConfig(BaseConfig):
-    ENV = "production"
-    SECRET_KEY = random_string(16)
-    #: Extensions
-    CACHE_TYPE = "SimpleCache"
-    # SESSION_USE_SIGNER = True
+def session_store(userdir):
+    directory = os.path.join(userdir, "data", "flask")
+    os.makedirs(directory, exist_ok=True)
+    return FileSystemCache(cache_dir=directory, mode=0o600)
 
 
-class DevelopmentConfig(BaseConfig):
-    ENV = "development"
-    DEBUG = True
-    SECRET_KEY = "dev"
-    TEMPLATES_AUTO_RELOAD = True
-    EXPLAIN_TEMPLATE_LOADING = True
-    #: Extensions
-    # DEBUG_TB_ENABLED = True
-    CACHE_NO_NULL_WARNING = True
-    # LOGIN_DISABLED = True
-    # SESSION_PROTECTION = None
+def flask_config(core):
+    """
+    Everything the Flask app takes from pyLoad's own configuration.
+    """
+    webui = core.config["webui"]
+    userdir = core.api.get_userdir()
+    use_ssl = webui["use_ssl"]
+    path_prefix = webui["prefix"].rstrip("/")
+    develop = webui["develop"]
 
-
-class TestingConfig(DevelopmentConfig):
-    TESTING = True
-    #: Extensions
-    # BCRYPT_LOG_ROUNDS = 4
+    return {
+        "DEBUG": develop,
+        "TEMPLATES_AUTO_RELOAD": develop,
+        "EXPLAIN_TEMPLATE_LOADING": develop,
+        "SECRET_KEY": stored_secret_key(userdir),
+        "APPLICATION_ROOT": path_prefix or "/",
+        "TRUSTED_PROXY_COUNT": webui["trusted_proxies"],
+        "MAX_CONTENT_LENGTH": 16 * MEBIBYTE,
+        "MAX_FORM_MEMORY_SIZE": 4 * MEBIBYTE,
+        "WTF_CSRF_TIME_LIMIT": None,
+        "SESSION_TYPE": "cachelib",
+        "SESSION_CACHELIB": session_store(userdir),
+        "SESSION_COOKIE_NAME": session_cookie_name(use_ssl, path_prefix, webui["port"]),
+        "SESSION_COOKIE_HTTPONLY": True,
+        "SESSION_COOKIE_SAMESITE": "Lax",
+        "SESSION_COOKIE_SECURE": use_ssl,
+        "SESSION_PERMANENT": False,
+        "SESSION_REFRESH_EACH_REQUEST": False,
+        "PERMANENT_SESSION_LIFETIME": max(webui["session_lifetime"], 1) * 60,
+    }

@@ -1,0 +1,44 @@
+# Paths this repository deleted or maintains itself. The weekly merge of pyLoad's develop
+# branch never applies upstream changes to them; its pull request lists the ones upstream
+# touched. One glob pattern per line, where * also matches "/".
+
+.github/*
+
+README.md
+SECURITY.md
+CONTRIBUTING.md
+
+# Packaging: this repository uses pyproject.toml with uv
+pyproject.toml
+setup.cfg
+setup.py
+tox.ini
+poetry.toml
+MANIFEST.in
+VERSION
+babel_v2.cfg
+.pyup.yml
+.pep8speaks.yml
+
+# Docker image
+Dockerfile
+Dockerfile.armhf
+.dockerignore
+docker/*
+
+# The old web interface
+src/pyload/webui/app/themes/modern/*
+src/pyload/webui/app/themes/pyplex/*
+src/pyload/webui/app/blueprints/json_blueprint.py
+src/pyload/webui/app/static/qr-redirector.html
+tests/integration/test_config_injection.py
+
+# Registries folded into the app factory, src/pyload/webui/app/__init__.py
+src/pyload/webui/app/filters.py
+src/pyload/webui/app/globals.py
+src/pyload/webui/app/handlers.py
+src/pyload/webui/app/processors.py
+
+# The new web interface: pyLoad has no such files, but git follows a deleted file to one
+# that resembles it (the favicon) and would apply pyLoad's changes there
+src/pyload/webui/app/themes/nova/*

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from html import unescape
 
 import pytest
 
@@ -39,21 +40,10 @@ def test_ssl_verify_stored_as_boolean_is_loaded_as_choice(tmp_path, stored, load
 USERSCRIPT = "js/captcha-interactive.user.js"
 
 
-@pytest.fixture
-def app_under_path_prefix(pyload_core, monkeypatch):
-    import flask_themes2
-
-    from pyload.webui.app import App
-
-    unregistered_blueprint = type(flask_themes2.themes_blueprint)(
-        "_themes", flask_themes2.__name__
-    )
-    monkeypatch.setattr(flask_themes2, "themes_blueprint", unregistered_blueprint)
-    return App(pyload_core, path_prefix="/pyload")
-
-
 def test_app_static_files_are_served_under_the_path_prefix(app_under_path_prefix):
-    client = app_under_path_prefix.test_client()
+    from werkzeug.test import Client
+
+    client = Client(app_under_path_prefix)
 
     assert client.get(f"/pyload/static/{USERSCRIPT}").status_code == 200
     assert client.get(f"/static/{USERSCRIPT}").status_code == 404
@@ -217,6 +207,53 @@ def test_manifest_lists_nova_icons(anonymous_client):
         assert icon_response.mimetype == "image/png"
 
 
+def _tile_texts(html):
+    tiles = re.findall(r'<(?:a|div) class="tile".*?</(?:a|div)>', html, re.DOTALL)
+    return [" ".join(unescape(re.sub(r"<[^>]+>", " ", tile)).split()) for tile in tiles]
+
+
+def test_dashboard_shows_the_overview(user_client):
+    html = user_client.get("/dashboard").get_data(as_text=True)
+
+    assert 'hx-get="/fragments/overview"' in html
+    assert html.index('id="overview"') < html.index('id="downloads"')
+
+
+def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypatch):
+    from pyload.core.datatypes.data import PackageData
+
+    def package(pid, **counts):
+        return PackageData(pid=pid, name=f"p{pid}", folder="", site="", password="", dest=0, order=pid, **counts)
+
+    queue = [
+        package(1, linksdone=2, linkstotal=5, sizedone=1024, sizetotal=4096),
+        package(2, linksdone=1, linkstotal=1, sizedone=1024, sizetotal=1024),
+    ]
+    collector = [package(3, linksdone=None, linkstotal=4, sizedone=None, sizetotal=2048)]
+    monkeypatch.setattr(pyload_core.api, "get_queue", lambda: queue)
+    monkeypatch.setattr(pyload_core.api, "get_collector", lambda: collector)
+    monkeypatch.setattr(pyload_core.api, "free_space", lambda: 3 * 1024**3)
+
+    response = user_client.get("/fragments/overview")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert html.lstrip().startswith('<section id="overview"')
+    assert _tile_texts(html) == [
+        "Queue 3 / 6 links 2.00 KiB / 5.00 KiB · 2 packages",
+        "Packages 1 package 4 links · 2.00 KiB",
+        "Free space 3.00 GiB Downloaded files",
+    ]
+    assert '<progress class="package-progress" max="6" value="3"' in html
+
+
+def test_overview_hides_free_space_without_status_permission(list_only_client):
+    html = list_only_client.get("/fragments/overview").get_data(as_text=True)
+
+    assert "Queue" in html
+    assert "Free space" not in html
+
+
 def test_status_fragment(user_client):
     response = user_client.get("/fragments/status")
     html = response.get_data(as_text=True)
@@ -268,7 +305,8 @@ def test_logout_page(signed_in_client):
     client = signed_in_client
     assert client.get("/fragments/status").status_code == 200
 
-    response = client.get("/logout")
+    assert client.get("/logout").status_code == 405
+    response = client.post("/logout")
     html = response.get_data(as_text=True)
 
     assert response.status_code == 200
@@ -670,6 +708,132 @@ def _record_calls(monkeypatch, api, method_name):
     calls = []
     monkeypatch.setattr(api, method_name, lambda *args: calls.append(args))
     return calls
+
+
+POLLED_FRAGMENTS = [
+    "/fragments/status",
+    "/fragments/downloads",
+    "/fragments/overview",
+    "/fragments/packages/queue",
+    "/fragments/packages/collector",
+]
+
+
+@pytest.mark.parametrize("path", POLLED_FRAGMENTS)
+@pytest.mark.parametrize("accepted_encoding", ["identity", "gzip"])
+def test_poll_of_unchanged_fragment_is_answered_without_a_body(
+    user_client, package_id, path, accepted_encoding
+):
+    headers = {"Accept-Encoding": accepted_encoding}
+    shown = user_client.get(path, headers=headers)
+
+    response = user_client.get(
+        path, headers={**headers, "If-None-Match": shown.headers["ETag"]}
+    )
+
+    assert shown.status_code == 200
+    assert response.status_code == 304
+    assert response.data == b""
+    assert "X-CSRFToken" in response.headers
+
+
+def test_large_fragment_is_compressed_for_the_poll_that_changed(
+    user_client, package_id
+):
+    response = user_client.get(COLLECTOR, headers={"Accept-Encoding": "gzip"})
+
+    assert response.headers["Content-Encoding"] == "gzip"
+
+
+def test_poll_of_changed_fragment_is_answered_in_full(
+    user_client, add_collector_package
+):
+    shown = user_client.get(COLLECTOR)
+    add_collector_package("nova added since")
+
+    response = user_client.get(
+        COLLECTOR, headers={"If-None-Match": shown.headers["ETag"]}
+    )
+
+    assert response.status_code == 200
+    assert "nova added since" in response.get_data(as_text=True)
+    assert response.headers["ETag"] != shown.headers["ETag"]
+
+
+def test_poll_with_another_selection_is_answered_in_full(user_client, package_id):
+    shown = user_client.get(COLLECTOR)
+
+    response = user_client.get(
+        COLLECTOR,
+        query_string={"selected": package_id},
+        headers={"If-None-Match": shown.headers["ETag"]},
+    )
+
+    assert response.status_code == 200
+
+
+def test_action_is_never_answered_as_unchanged(user_client, package_id):
+    shown = user_client.get(COLLECTOR)
+
+    response = user_client.post(
+        f"{COLLECTOR}/{package_id}/recheck",
+        headers={"If-None-Match": shown.headers["ETag"]},
+    )
+
+    assert response.status_code == 200
+    assert response.data
+
+
+def _listed_package_ids(html):
+    return [int(pid) for pid in re.findall(r'<li id="package-(\d+)"', html)]
+
+
+def test_search_lists_packages_by_name_or_folder(user_client, pyload_core, add_collector_package):
+    by_name = add_collector_package("Nova Holiday Photos")
+    pyload_core.api.set_package_data(by_name, {"_folder": "nova-elsewhere"})
+    by_folder = add_collector_package("nova unrelated")
+    pyload_core.api.set_package_data(by_folder, {"_folder": "Holiday-2026"})
+    other = add_collector_package("nova taxes")
+
+    html = user_client.get(COLLECTOR, query_string={"search": " HOLIDAY "}).get_data(as_text=True)
+
+    listed = _listed_package_ids(html)
+    assert by_name in listed
+    assert by_folder in listed
+    assert other not in listed
+    total = len(pyload_core.api.get_collector())
+    assert f"{len(listed)} / {total} packages match" in html
+
+
+def test_search_without_a_match_says_so(user_client, package_id):
+    html = user_client.get(COLLECTOR, query_string={"search": "no such package"}).get_data(as_text=True)
+
+    assert _listed_package_ids(html) == []
+    assert "No package matches the search" in html
+    assert "No collected packages" not in html
+
+
+def test_search_keeps_packages_open_that_it_hides(user_client, add_collector_package):
+    shown = add_collector_package("nova shown")
+    hidden = add_collector_package("nova hidden")
+
+    html = user_client.get(
+        COLLECTOR, query_string={"search": "shown", "expanded": [shown, hidden, 987654]}
+    ).get_data(as_text=True)
+
+    assert _listed_package_ids(html) == [shown]
+    assert html.count(f'name="expanded" value="{shown}"') == 1
+    assert html.count(f'name="expanded" value="{hidden}"') == 1
+    assert "987654" not in html
+    assert "nova hidden" not in html
+
+
+def test_page_without_search_shows_no_match_count(user_client, package_id):
+    html = user_client.get("/collector").get_data(as_text=True)
+
+    assert 'id="package-search"' in html
+    assert 'form="packages"' in html
+    assert "packages match" not in html
 
 
 @pytest.mark.parametrize(

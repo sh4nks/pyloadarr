@@ -15,15 +15,82 @@ function markTabTitle(isWaiting) {
   document.title = isWaiting ? `(!) ${pageTitle}` : pageTitle;
 }
 
+const NOTIFY_SETTING = "pyload.notifyAboutCaptchas";
+
+const canNotify = "Notification" in window && window.isSecureContext;
+
+function wantsNotifications() {
+  return canNotify && Notification.permission === "granted" && localStorage.getItem(NOTIFY_SETTING) === "on";
+}
+
+function keepWatchingInBackground() {
+  document.documentElement.toggleAttribute("data-watch-in-background", wantsNotifications());
+}
+
+function showNotifyChoice() {
+  const choice = document.querySelector("[data-notify-about-captchas]");
+  if (choice) {
+    choice.checked = wantsNotifications();
+    choice.closest("[data-notify-choice]").hidden = !canNotify;
+  }
+}
+
+document.body.addEventListener("change", async (event) => {
+  const choice = event.target.closest("[data-notify-about-captchas]");
+  if (!choice) {
+    return;
+  }
+
+  const isAllowed = choice.checked && (await Notification.requestPermission()) === "granted";
+  if (choice.checked && !isAllowed) {
+    document.body.dispatchEvent(
+      new CustomEvent("showToast", { detail: { message: choice.dataset.blockedMessage, level: "error" } }),
+    );
+  }
+  localStorage.setItem(NOTIFY_SETTING, isAllowed ? "on" : "off");
+  keepWatchingInBackground();
+  showNotifyChoice();
+});
+
+let notification = null;
+
+function notifyOnDesktop(indicator) {
+  if (!wantsNotifications() || document.visibilityState === "visible") {
+    return;
+  }
+
+  try {
+    notification = new Notification(pageTitle, { body: indicator.dataset.captchaWaiting, tag: "pyload-captcha" });
+  } catch {
+    return;
+  }
+  notification.addEventListener("click", () => {
+    window.focus();
+    indicator.click();
+  });
+}
+
+function withdrawNotification() {
+  notification?.close();
+  notification = null;
+}
+
 let wasCaptchaWaiting = Boolean(isCaptchaWaiting());
 markTabTitle(wasCaptchaWaiting);
+keepWatchingInBackground();
 
 document.body.addEventListener("htmx:afterSettle", () => {
+  showNotifyChoice();
+
   const indicator = isCaptchaWaiting();
   if (indicator && !wasCaptchaWaiting) {
     document.body.dispatchEvent(
       new CustomEvent("showToast", { detail: { message: indicator.dataset.captchaWaiting } }),
     );
+    notifyOnDesktop(indicator);
+  }
+  if (!indicator) {
+    withdrawNotification();
   }
   wasCaptchaWaiting = Boolean(indicator);
   markTabTitle(wasCaptchaWaiting);

@@ -4,6 +4,7 @@
 
 {% block content %}
 <h1>{{ _('Dashboard') }}</h1>
-{% set downloads = res %}
+{% include theme('fragments/overview.html') %}
+<h2 class="section-title">{{ _('Active downloads') }}</h2>
 {% include theme('fragments/downloads.html') %}
 {% endblock %}

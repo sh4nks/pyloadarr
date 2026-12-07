@@ -4,8 +4,13 @@ import threading
 
 from cheroot import wsgi
 from cheroot.ssl.builtin import BuiltinSSLAdapter
+from werkzeug.serving import WSGIRequestHandler, run_simple
 
-from .app import App
+from .app import create_app
+
+
+class KeepAliveRequestHandler(WSGIRequestHandler):
+    protocol_version = "HTTP/1.1"
 
 
 # TODO: make configurable to serve API
@@ -26,24 +31,27 @@ class WebServerThread(threading.Thread):
 
         self.host = self.pyload.config.get("webui", "host")
         self.port = self.pyload.config.get("webui", "port")
-        self.prefix = self.pyload.config.get("webui", "prefix")
 
-        # NOTE: Is really the right choice pass the pycore obj directly to app?!
-        #       Or should we pass just core.api and server.logger instead?
-        self.app = App(self.pyload, self.develop, self.prefix)
+        self.app = create_app(self.pyload)
         self.log = self.app.logger
 
     def _run_develop(self):
         # TODO: inject our custom logger in werkzeug code?
         # NOTE: use_reloader=True -> 'ValueError: signal only works in main thread'
-        self.app.run(self.host, self.port, use_reloader=False)
+        run_simple(
+            self.host,
+            self.port,
+            self.app,
+            use_debugger=True,
+            use_reloader=False,
+            threaded=True,
+            request_handler=KeepAliveRequestHandler,
+        )
 
     def _run_produc(self):
-        bind_path = "/"
         bind_addr = (self.host, self.port)
-        wsgi_app = wsgi.PathInfoDispatcher({bind_path: self.app})
         self.server = wsgi.Server(
-            bind_addr, wsgi_app, server_name="pyLoad/{}".format(self.pyload.version),
+            bind_addr, self.app, server_name="pyLoad/{}".format(self.pyload.version),
             request_queue_size=512
         )
 

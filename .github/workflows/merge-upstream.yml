@@ -1,0 +1,37 @@
+name: Merge Upstream
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: merge-upstream
+
+jobs:
+
+  merge:
+    name: Merge pyLoad develop 🔀
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+
+    steps:
+      - name: Check out repository with its history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_MERGE_TOKEN || github.token }}
+
+      - name: Merge pyLoad develop and open a pull request
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_MERGE_TOKEN || github.token }}
+          START_CI: ${{ secrets.UPSTREAM_MERGE_TOKEN == '' }}
+        run: bash .github/scripts/merge_upstream.sh
