@@ -1,0 +1,40 @@
+# Example for Docker Compose.
+#
+#   1. Copy this file to docker-compose.yml.
+#   2. Create the folders on the left of the volume lines, owned by the user the
+#      container runs as (user id 1000 by default). Docker would create missing
+#      folders as root, and pyLoadarr could not write to them.
+#   3. Start it with: docker compose up -d
+#
+# The web interface is at http://localhost:8000. Sign in as pyload with the password
+# pyload and choose a password of your own.
+
+services:
+  pyloadarr:
+    # BUILD.md describes how to use an image built from a checkout instead.
+    image: ghcr.io/sh4nks/pyloadarr:pyloadarr
+    container_name: pyloadarr
+    restart: unless-stopped
+    ports:
+      - "8000:8000" # Web interface
+      - "9666:9666" # Click 'N' Load
+    volumes:
+      - ./config:/config # User data and configuration
+      - ./downloads:/downloads # Downloads
+      # For the MediaLibrary addon: the folder of your media server. Enter /library
+      # in the settings of the addon.
+      # - /path/to/media:/library
+
+    # Run as another user than user id 1000:
+    # user: "1001:1001"
+
+    # Flask settings of the web interface, for example behind a reverse proxy that
+    # terminates HTTPS:
+    # environment:
+    #   - PYLOADARR_SESSION_COOKIE_SECURE=true
+
+    # The image's health check requests http://127.0.0.1:8000/robots.txt. Switch it
+    # off if you change the port, turn on HTTPS or set a path prefix in the settings
+    # of the web interface:
+    # healthcheck:
+    #   disable: true

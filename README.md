@@ -42,6 +42,9 @@ newest build of that branch; a version such as `0.5.0b3`, and `latest`, are a re
           - 9666:9666 # Click 'N' Load
         restart: unless-stopped
 
+[docker-compose.example.yml](docker-compose.example.yml) is a file to start from, with the
+optional settings below as comments.
+
 -   **Volumes:** `/config` holds user data and configuration, `/downloads` the downloads.
 -   **User:** the container runs as user id 1000; add `--user <UID>:<GID>` to change that.
     The mounted folders have to be writable for that user.
