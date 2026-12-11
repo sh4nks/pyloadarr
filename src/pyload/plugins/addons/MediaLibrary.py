@@ -1,0 +1,216 @@
+import os
+import re
+import shutil
+from pathlib import Path
+
+from ..base.addon import BaseAddon, threaded
+
+
+def spaced(title):
+    return re.sub(r"[._]+", " ", title).strip(" -")
+
+
+def series_key(title):
+    without_year = re.sub(r"\(?(19|20)\d{2}\)?$", "", title)
+    return re.sub(r"[\W_]+", "", without_year).casefold()
+
+
+def guess_season(name):
+    """
+    Returns the series title and the season number as it is written, e.g. for
+    `Some.Show.S02E05.1080p`, `Some.Show.S2.E5`, `Some Show 2x05` or
+    `Some.Show.Staffel.2`.
+    """
+    marker = re.search(
+        r"(?:^|[ ._-])(?:S(\d{1,2})(?=E\d|[ ._-]|$)|(\d{1,2})x\d{2,3}(?=[ ._-]|$)"
+        r"|(?:Season|Staffel)[ ._-]?(\d{1,2})(?=[ ._-]|$))",
+        name,
+        re.I,
+    )
+    if marker:
+        return spaced(name[: marker.start()]), next(filter(None, marker.groups()))
+
+
+def series_folder(library, title):
+    series = re.sub(r" \(?((?:19|20)\d{2})\)?$", r" (\1)", title)
+    for folder in library.iterdir():
+        if folder.is_dir() and series_key(folder.name) == series_key(series):
+            return folder
+    return library / series
+
+
+def season_folder(series, season, style):
+    if series.is_dir():
+        for folder in series.iterdir():
+            named = re.fullmatch(
+                r"(?:s|season|staffel)[ ._-]?0*(\d+)", folder.name, re.I
+            )
+            if folder.is_dir() and named and int(named[1]) == int(season):
+                return folder
+    if style == "As in the file name":
+        return series / f"S{season}"
+    return series / style.replace("01", f"{int(season):02d}")
+
+
+def plan_moves(source, name, shows, movies, season_style):
+    """
+    Returns (file, new path) for the files of a package folder. Archives stay
+    where they are, and so does everything if the package has no video or its
+    kind has no library folder.
+    """
+    files = [
+        path
+        for path in sorted(source.rglob("*"))
+        if path.is_file()
+        and not re.search(r"\.(rar|r\d\d|zip|7z|\d{3}|tar|gz|bz2|xz)$", path.name, re.I)
+    ]
+    videos = sorted(
+        (
+            path
+            for path in files
+            if path.suffix.lower()
+            in {".mkv", ".mp4", ".avi", ".m4v", ".mov", ".ts", ".m2ts", ".wmv", ".webm"}
+        ),
+        key=lambda path: path.stat().st_size,
+        reverse=True,
+    )
+    if not videos:
+        return []
+
+    names = [name.replace("/", " ")] + [video.stem for video in videos]
+    show = next((guess for guess in map(guess_season, names) if guess and guess[0]), None)
+    if show:
+        if not shows:
+            return []
+        series = series_folder(Path(shows), show[0])
+        seasons = {}
+        moves = []
+        for path in files:
+            season = (guess_season(path.name) or show)[1]
+            folder = seasons.setdefault(
+                int(season), season_folder(series, season, season_style)
+            )
+            moves.append((path, folder / path.name))
+        return moves
+
+    if not movies:
+        return []
+    dated = next(
+        filter(
+            None,
+            (
+                re.match(r"(.+)[ ._-]+\(?((?:19|20)\d{2})\)?(?:[ ._-]|$)", name)
+                for name in names
+            ),
+        ),
+        None,
+    )
+    title = f"{spaced(dated[1])} ({dated[2]})" if dated else names[0]
+    #: Media servers want the movie file named like its folder
+    main = videos[0].stem
+    return [
+        (
+            path,
+            Path(movies, title, title + path.name.removeprefix(main))
+            if path.name.startswith(main)
+            else Path(movies, title, path.name),
+        )
+        for path in files
+    ]
+
+
+class MediaLibrary(BaseAddon):
+    __name__ = "MediaLibrary"
+    __type__ = "addon"
+    __version__ = "0.01"
+    __status__ = "testing"
+
+    __config__ = [
+        ("enabled", "bool", "Activated", False),
+        ("shows", "folder", "Folder for series (empty: do not move them)", ""),
+        ("movies", "folder", "Folder for movies (empty: do not move them)", ""),
+        (
+            "season_folder",
+            "Season 01;S01;As in the file name",
+            "Name of new season folders",
+            "Season 01",
+        ),
+    ]
+
+    __description__ = """Move finished downloads into the folders of a media server like Jellyfin"""
+    __license__ = "GPLv3"
+    __authors__ = [("Peter Justin", "")]
+
+    def init(self):
+        self.event_map = {
+            "archive_processed": "archive_processed",
+            "package_extract_failed": "package_extract_failed",
+        }
+        self.extract_failed = set()
+
+    def package_finished(self, pypack):
+        #: ExtractArchive reports every package with `archive_processed` once it is done
+        if not self.pyload.config.get_plugin("ExtractArchive", "enabled"):
+            self.move_package(pypack)
+
+    def package_extract_failed(self, pypack):
+        self.extract_failed.add(pypack.id)
+
+    def archive_processed(self, pypack):
+        if pypack.id in self.extract_failed:
+            self.extract_failed.remove(pypack.id)
+            self.log_warning(
+                self._("Extraction failed, nothing moved: {}").format(pypack.name)
+            )
+        else:
+            self.move_package(pypack)
+
+    @threaded
+    def move_package(self, pypack):
+        shows = self.config.get("shows")
+        movies = self.config.get("movies")
+        for library in (shows, movies):
+            if library and not os.path.isdir(library):
+                self.log_error(self._("Folder not found: {}").format(library))
+                return
+
+        if not pypack.folder:
+            self.log_warning(
+                self._("Package has no folder of its own, nothing moved: {}").format(
+                    pypack.name
+                )
+            )
+            return
+
+        storage_folder = self.pyload.config.get("general", "storage_folder")
+        source = Path(storage_folder, pypack.folder)
+        moves = plan_moves(
+            source, pypack.name, shows, movies, self.config.get("season_folder")
+        )
+        if not moves:
+            self.log_info(self._("Nothing to move: {}").format(pypack.name))
+            return
+
+        moved = []
+        try:
+            for path, new_path in moves:
+                if new_path.exists():
+                    self.log_warning(self._("Already exists: {}").format(new_path))
+                    continue
+                new_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(path, new_path)
+                moved.append(new_path)
+
+            for root, _, _ in os.walk(source, topdown=False):
+                if not os.listdir(root):
+                    os.rmdir(root)
+
+        except OSError as exc:
+            self.log_error(self._("Could not move {}").format(pypack.name), exc)
+
+        if moved:
+            self.log_info(
+                self._("Moved {} to {}").format(
+                    pypack.name, os.path.commonpath([path.parent for path in moved])
+                )
+            )
