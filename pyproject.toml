@@ -54,7 +54,7 @@ dependencies = [
     "filetype~=1.0",
     "Flask>=3.1",
     "Flask-BabelPlus>=2.5",
-    "Flask-Compress~=1.8",
+    "Flask-Compress>=1.26",
     "Flask-Session>=0.8.0",
     "Flask-Themes2>=2.1.0.dev0",
     "Flask-WTF",
@@ -93,6 +93,11 @@ dev = [
     "pytest-cov",
     "pytest-playwright>=0.10.0",
     "ruff",
+    {include-group = "typing"},
+]
+typing = [
+    "basedpyright",
+    "mypy",
 ]
 
 [tool.uv.sources]
@@ -101,6 +106,47 @@ flask-themes2 = { url = "https://github.com/sysr-q/flask-themes2/archive/8cabc4b
 [tool.uv.build-backend]
 module-name = "pyload"
 source-include = ["bin/**", "babel_v3.cfg", "AUTHORS.md"]
+
+[tool.basedpyright]
+include = ["src/pyload/webui"]
+exclude = ["**/__pycache__"]
+typeCheckingMode = "standard"
+stubPath = "typings"
+analyzeUnannotatedFunctions = false
+pythonVersion = "3.12"
+reportIgnoreCommentWithoutRule = false
+reportMissingImports = "error"
+reportMissingTypeStubs = false
+reportUnusedCallResult = false
+reportUnannotatedClassAttribute = false
+reportUnusedParameter = false
+reportImplicitStringConcatenation = false
+reportAny = false
+reportExplicitAny = false
+reportMissingSuperCall = false
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/pyload/webui"]
+mypy_path = "$MYPY_CONFIG_FILE_DIR/typings"
+warn_unused_configs = true
+show_error_codes = true
+pretty = true
+strict = true
+warn_return_any = false
+implicit_reexport = true
+untyped_calls_exclude = ["flask_session", "flask_wtf"]
+
+# Code that follows pyLoad: not annotated here, its errors are not reported.
+# The parts of the core the web interface calls have stubs in typings/.
+[[tool.mypy.overrides]]
+module = ["pyload", "pyload.core.*"]
+ignore_errors = true
+
+# No py.typed and no stubs on typeshed
+[[tool.mypy.overrides]]
+module = ["flask_session.*", "flask_wtf.*"]
+follow_untyped_imports = true
 
 [tool.pytest.ini_options]
 addopts = ["--verbose", "--import-mode=importlib", "--browser-channel=chrome"]

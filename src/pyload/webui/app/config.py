@@ -1,7 +1,10 @@
 import os
 import secrets
+from typing import Any
 
 from cachelib.file import FileSystemCache
+
+from pyload.core import Core
 
 MEBIBYTE = 1024 * 1024
 
@@ -24,7 +27,7 @@ RESTART_ONLY_WEBUI_OPTIONS = frozenset(
 )
 
 
-def stored_secret_key(userdir):
+def stored_secret_key(userdir: str) -> str:
     """
     The key survives restarts so that sessions and CSRF tokens do too.
     """
@@ -47,7 +50,7 @@ def stored_secret_key(userdir):
     return key
 
 
-def session_cookie_name(use_ssl, path_prefix, port):
+def session_cookie_name(use_ssl: bool, path_prefix: str, port: int) -> str:
     if not use_ssl:
         security_prefix = ""
     elif path_prefix:
@@ -57,13 +60,13 @@ def session_cookie_name(use_ssl, path_prefix, port):
     return f"{security_prefix}pyload_session_{port}"
 
 
-def session_store(userdir):
+def session_store(userdir: str) -> FileSystemCache:
     directory = os.path.join(userdir, "data", "flask")
     os.makedirs(directory, exist_ok=True)
     return FileSystemCache(cache_dir=directory, mode=0o600)
 
 
-def flask_config(core):
+def flask_config(core: Core) -> dict[str, Any]:
     """
     Everything the Flask app takes from pyLoad's own configuration.
     """

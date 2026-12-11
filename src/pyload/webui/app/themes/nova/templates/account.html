@@ -1,0 +1,27 @@
+{% extends theme('base.html') %}
+
+{% block title %}{{ _('Account') }} - {{ super() }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>{{ _('Account') }}</h1>
+</div>
+
+<section class="card">
+  <h2>{{ user.name }}</h2>
+  <div class="package-actions">
+    <button type="button" id="account-password" class="button button-small"
+      hx-get="{{ url_for('settings_fragments.change_password', user_id=user.id) }}"
+      hx-target="#settings-dialog">{{ _('Change Password') }}</button>
+    <button type="button" id="account-apikeys" class="button button-small"
+      hx-get="{{ url_for('settings_fragments.apikeys', user_id=user.id) }}"
+      hx-target="#settings-dialog">{{ _('Manage API Keys') }}</button>
+  </div>
+</section>
+
+<dialog id="settings-dialog" class="dialog" aria-labelledby="settings-dialog-title" data-empty-on-close></dialog>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ theme_static('js/settings.js') }}"></script>
+{% endblock %}

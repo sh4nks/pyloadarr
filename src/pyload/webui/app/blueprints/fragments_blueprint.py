@@ -1,16 +1,20 @@
 import os
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from logging import getLogger
 from operator import attrgetter
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import flask
+from flask.typing import ResponseReturnValue
 from flask_babelplus import gettext as _
 from flask_babelplus import lazy_gettext as _l
+from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
 from pyload import APPID
+from pyload.core.api import Api
+from pyload.core.datatypes.data import CaptchaTask, FileData, PackageData
 from pyload.core.datatypes.enums import Destination
 from pyload.core.datatypes.exceptions import PackageDoesNotExists
 from pyload.core.utils import fs
@@ -51,7 +55,7 @@ DESTINATIONS = {"queue": Destination.QUEUE, "collector": Destination.COLLECTOR}
 bp.after_request(send_fresh_csrf_token)
 
 
-def render_downloads():
+def render_downloads() -> str:
     return render_template(
         "fragments/downloads.html", downloads=api.status_downloads()
     )
@@ -59,13 +63,13 @@ def render_downloads():
 
 @bp.route("/status", endpoint="status")
 @fragment("LIST")
-def status():
+def status() -> ResponseReturnValue:
     return not_modified_or(render_template("fragments/status.html"))
 
 
 @bp.route("/server/<action>", methods=["POST"], endpoint="server_action")
 @fragment("LIST")
-def server_action(action):
+def server_action(action: str) -> ResponseReturnValue:
     if action not in SERVER_ACTIONS:
         flask.abort(404)
 
@@ -83,7 +87,7 @@ def server_action(action):
 
 @bp.route("/downloads", endpoint="downloads")
 @fragment("LIST")
-def downloads():
+def downloads() -> ResponseReturnValue:
     return not_modified_or(render_downloads())
 
 
@@ -95,7 +99,7 @@ class PackageTotals(NamedTuple):
     size_done: int
 
 
-def totals_of(packages):
+def totals_of(packages: Sequence[PackageData]) -> PackageTotals:
     return PackageTotals(
         packages=len(packages),
         links=sum(package.linkstotal or 0 for package in packages),
@@ -105,7 +109,7 @@ def totals_of(packages):
     )
 
 
-def overview():
+def overview() -> dict[str, Any]:
     return {
         "queue": totals_of(api.get_queue()),
         "collector": totals_of(api.get_collector()),
@@ -115,7 +119,7 @@ def overview():
 
 @bp.route("/overview", endpoint="overview")
 @fragment("LIST")
-def overview_fragment():
+def overview_fragment() -> ResponseReturnValue:
     return not_modified_or(
         render_template("fragments/overview.html", overview=overview())
     )
@@ -127,52 +131,52 @@ def overview_fragment():
     endpoint="abort_download",
 )
 @fragment("MODIFY")
-def abort_download(file_id):
+def abort_download(file_id: int) -> ResponseReturnValue:
     api.stop_downloads([file_id])
     return render_downloads()
 
 
-def container_filename(original):
+def container_filename(original: str) -> str:
     stem, extension = os.path.splitext(original)
     safe_stem = secure_filename(stem) or f"upload-{secrets.token_hex(4)}"
     safe_extension = secure_filename(extension)
     return f"{safe_stem}.{safe_extension}" if safe_extension else safe_stem
 
 
-def save_container(file):
+def save_container(file: FileStorage, filename: str) -> str:
     upload_path = os.path.join(api.get_cachedir(), "upload")
     os.makedirs(upload_path, exist_ok=True)
-    file_path = fs.safejoin(upload_path, container_filename(file.filename))
+    file_path = fs.safejoin(upload_path, container_filename(filename))
     file.save(file_path)
     return file_path
 
 
 @bp.route("/packages", methods=["POST"], endpoint="add_package")
 @fragment("ADD")
-def add_package():
+def add_package() -> ResponseReturnValue:
     form = flask.request.form
     name = form.get("name", "").strip()
     links = [
         link.strip() for link in form.get("links", "").splitlines() if link.strip()
     ]
     password = form.get("password", "").strip()
-    destination = DESTINATIONS.get(form.get("destination"), Destination.QUEUE)
+    destination = DESTINATIONS.get(form.get("destination", ""), Destination.QUEUE)
     container = flask.request.files.get("container")
-    has_container = bool(container and container.filename)
+    container_name = container.filename if container else None
 
     errors = []
-    if not links and not has_container:
+    if not links and not container_name:
         errors.append(_("Add at least one link or a container file."))
-    if not name and not has_container:
+    if not name and not container_name:
         errors.append(_("Enter a package name."))
     if errors:
         return render_template(
             "fragments/add_package_form.html", errors=errors, values=form
         )
 
-    if has_container:
-        name = name or container.filename
-        links.insert(0, save_container(container))
+    if container and container_name:
+        name = name or container_name
+        links.insert(0, save_container(container, container_name))
 
     package_id = api.add_package(name, links, destination)
     if password:
@@ -190,33 +194,33 @@ def add_package():
 
 class Action(NamedTuple):
     perm: str
-    run: Callable
+    run: Callable[..., None]
     message: str | None = None
 
 
-def other_destination(destination):
+def other_destination(destination: str) -> Destination:
     if DESTINATIONS[destination] is Destination.QUEUE:
         return Destination.COLLECTOR
     return Destination.QUEUE
 
 
-def requested_ids(name):
+def requested_ids(name: str) -> set[int]:
     values = flask.request.values.getlist(name)
     return {int(value) for value in values if value.isdecimal()}
 
 
-def requested_position():
+def requested_position() -> int:
     position = flask.request.form.get("position", type=int)
     if position is None or position < 0:
         flask.abort(400)
     return position
 
 
-def sorted_links(package):
-    return sorted(package.links, key=attrgetter("order"))
+def sorted_links(package: PackageData) -> list[FileData]:
+    return sorted(package.links or [], key=attrgetter("order"))
 
 
-def reverse_links(api, package_id):
+def reverse_links(api: Api, package_id: int) -> None:
     try:
         links = sorted_links(api.get_package_data(package_id))
     except PackageDoesNotExists:
@@ -225,7 +229,7 @@ def reverse_links(api, package_id):
         api.order_file(link.fid, position)
 
 
-def extract_package(api, package_id):
+def extract_package(api: Api, package_id: int) -> None:
     if not api.has_service("ExtractArchive", "extract_package"):
         flask.abort(404)
     api.service_call("ExtractArchive.extract_package", [package_id])
@@ -283,7 +287,7 @@ FILE_ACTIONS = {
 }
 
 
-def permitted_action(actions, name):
+def permitted_action(actions: Mapping[str, Action], name: str) -> Action:
     action = actions.get(name)
     if action is None:
         flask.abort(404)
@@ -292,22 +296,22 @@ def permitted_action(actions, name):
     return action
 
 
-def perform(actions, name, *args):
+def perform(actions: Mapping[str, Action], name: str, *args: Any) -> str | None:
     action = permitted_action(actions, name)
     action.run(api, *args)
     return action.message
 
 
-def requested_search():
+def requested_search() -> str:
     return flask.request.values.get("search", "").strip()
 
 
-def matches(package, search):
+def matches(package: PackageData, search: str) -> bool:
     needle = search.casefold()
     return needle in package.name.casefold() or needle in package.folder.casefold()
 
 
-def render_packages(destination, keep_selection=True):
+def render_packages(destination: str, keep_selection: bool = True) -> str:
     load = api.get_queue if destination == "queue" else api.get_collector
     all_packages = sorted(load(), key=attrgetter("order"))
     search = requested_search()
@@ -334,7 +338,9 @@ def render_packages(destination, keep_selection=True):
     )
 
 
-def packages_response(destination, message=None, keep_selection=True):
+def packages_response(
+    destination: str, message: str | None = None, keep_selection: bool = True
+) -> ResponseReturnValue:
     body = render_packages(destination, keep_selection)
     if message is None:
         return body
@@ -343,7 +349,7 @@ def packages_response(destination, message=None, keep_selection=True):
 
 @bp.route("/packages/<any(queue,collector):destination>", endpoint="packages")
 @fragment("LIST")
-def packages(destination):
+def packages(destination: str) -> ResponseReturnValue:
     return not_modified_or(render_packages(destination))
 
 
@@ -353,7 +359,7 @@ def packages(destination):
     endpoint="packages_action",
 )
 @fragment("LIST")
-def packages_action(destination, action):
+def packages_action(destination: str, action: str) -> ResponseReturnValue:
     if action in LIST_ACTIONS:
         return packages_response(destination, perform(LIST_ACTIONS, action))
 
@@ -372,7 +378,7 @@ def packages_action(destination, action):
     endpoint="package_action",
 )
 @fragment("LIST")
-def package_action(destination, package_id, action):
+def package_action(destination: str, package_id: int, action: str) -> ResponseReturnValue:
     if action in SINGLE_PACKAGE_ACTIONS:
         message = perform(SINGLE_PACKAGE_ACTIONS, action, package_id)
     else:
@@ -386,11 +392,13 @@ def package_action(destination, package_id, action):
     endpoint="file_action",
 )
 @fragment("LIST")
-def file_action(destination, file_id, action):
+def file_action(destination: str, file_id: int, action: str) -> ResponseReturnValue:
     return packages_response(destination, perform(FILE_ACTIONS, action, file_id))
 
 
-def render_edit_package_form(package_id, values, errors=()):
+def render_edit_package_form(
+    package_id: int, values: Mapping[str, str], errors: Sequence[str] = ()
+) -> str:
     return render_template(
         "fragments/edit_package_form.html",
         package_id=package_id,
@@ -405,7 +413,7 @@ def render_edit_package_form(package_id, values, errors=()):
     endpoint="edit_package",
 )
 @fragment("MODIFY")
-def edit_package(package_id):
+def edit_package(package_id: int) -> ResponseReturnValue:
     packages = api.get_packages_info(package_id)
     if not packages:
         flask.abort(404)
@@ -428,14 +436,23 @@ def edit_package(package_id):
             package_id, form, errors=[_("Enter a package name.")]
         )
 
+    folder = form.get("folder", "").strip()
     api.set_package_data(
         package_id,
-        {
-            "name": name,
-            "_folder": form.get("folder", "").strip(),
-            "password": form.get("password", ""),
-        },
+        {"name": name, "_folder": folder, "password": form.get("password", "")},
     )
+
+    stored_folder = api.get_packages_info(package_id)[0].folder
+    if stored_folder != folder:
+        return with_events(
+            render_edit_package_form(
+                package_id,
+                {**form, "folder": stored_folder},
+                errors=[_("The folder had characters that cannot be used and was changed.")],
+            ),
+            packagesChanged=True,
+        )
+
     return with_events(
         "",
         closeDialog={"id": "edit-package"},
@@ -444,46 +461,48 @@ def edit_package(package_id):
     )
 
 
-def storage_folder():
+def storage_folder() -> str:
     return api.get_config_value("general", "storage_folder")
 
 
 @bp.route("/files/delete", methods=["POST"], endpoint="delete_file")
 @fragment("DELETE")
-def delete_file():
-    if not current_user.can("DOWNLOAD"):
-        return "Forbidden", 403
-
+@fragment("DOWNLOAD")
+def delete_file() -> ResponseReturnValue:
     root = storage_folder()
     path = flask.request.form.get("path", "")
+    toast = {"message": _("Deleted"), "level": "info"}
     try:
         file_browser.delete(root, path)
-        log.info(f"User '{current_user.name}' deleted '{path}' in '{root}'")
+        log.info(f"User '{current_user.name}' deleted {path!r} in '{root}'")
     except file_browser.OutsideStorageFolder:
         flask.abort(403)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         pass
+    except PermissionError:
+        toast = {"message": _("pyLoad is not allowed to delete this."), "level": "error"}
 
     try:
         listing = file_browser.list_folder(root, file_browser.parent_of(path))
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         flask.abort(404)
+    except PermissionError:
+        flask.abort(403)
 
     return with_events(
-        render_template("fragments/files.html", listing=listing),
-        showToast={"message": _("Deleted"), "level": "info"},
+        render_template("fragments/files.html", listing=listing), showToast=toast
     )
 
 
 CAPTCHA_DIALOG = {"id": "captcha"}
 
 
-def waiting_captcha():
+def waiting_captcha() -> CaptchaTask | None:
     task = api.get_captcha_task()
     return task if task.tid >= 0 else None
 
 
-def captcha_response(closing_message=None):
+def captcha_response(closing_message: str | None = None) -> flask.Response:
     task = waiting_captcha()
     if task is None:
         events = {"closeDialog": CAPTCHA_DIALOG}
@@ -498,7 +517,7 @@ def captcha_response(closing_message=None):
 
 @bp.route("/captcha", endpoint="captcha")
 @fragment("STATUS")
-def captcha():
+def captcha() -> ResponseReturnValue:
     shown_task_id = flask.request.args.get("current", type=int)
     if shown_task_id is None:
         return captcha_response()
@@ -510,7 +529,7 @@ def captcha():
 
 @bp.route("/captcha", methods=["POST"], endpoint="solve_captcha")
 @fragment("STATUS")
-def solve_captcha():
+def solve_captcha() -> ResponseReturnValue:
     task_id = flask.request.form.get("task_id", type=int)
     if task_id is None:
         flask.abort(400)

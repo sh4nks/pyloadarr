@@ -1,3 +1,4 @@
+import errno
 import logging
 import os
 import threading
@@ -5,6 +6,8 @@ import threading
 from cheroot import wsgi
 from cheroot.ssl.builtin import BuiltinSSLAdapter
 from werkzeug.serving import WSGIRequestHandler, run_simple
+
+from pyload.core import Core
 
 from .app import create_app
 
@@ -15,7 +18,7 @@ class KeepAliveRequestHandler(WSGIRequestHandler):
 
 # TODO: make configurable to serve API
 class WebServerThread(threading.Thread):
-    def __init__(self, pycore):
+    def __init__(self, pycore: Core) -> None:
         super().__init__()
         self.daemon = True
 
@@ -35,7 +38,7 @@ class WebServerThread(threading.Thread):
         self.app = create_app(self.pyload)
         self.log = self.app.logger
 
-    def _run_develop(self):
+    def _run_develop(self) -> None:
         # TODO: inject our custom logger in werkzeug code?
         # NOTE: use_reloader=True -> 'ValueError: signal only works in main thread'
         run_simple(
@@ -48,7 +51,7 @@ class WebServerThread(threading.Thread):
             request_handler=KeepAliveRequestHandler,
         )
 
-    def _run_produc(self):
+    def _run_produc(self) -> None:
         bind_addr = (self.host, self.port)
         self.server = wsgi.Server(
             bind_addr, self.app, server_name="pyLoad/{}".format(self.pyload.version),
@@ -56,44 +59,50 @@ class WebServerThread(threading.Thread):
         )
 
         if self.use_ssl:
-            if self.certfile and self.keyfile and os.path.exists(self.certfile) and os.path.exists(self.keyfile):
-                try:
-                    self.server.ssl_adapter = BuiltinSSLAdapter(
-                        self.certfile, self.keyfile, self.certchain
+            if not (self.certfile and self.keyfile and os.path.exists(self.certfile) and os.path.exists(self.keyfile)):
+                self.log.fatal(
+                    self._(
+                        "** FATAL ERROR ** Use HTTPS is enabled but no certificate and/or key file(s) are provided | Exiting pyLoad"
                     )
-                except Exception as exc:
-                    self.log.error(
-                        self._("Cannot use HTTPS: {}").format(exc),
-                        exc_info=self.pyload.debug,
-                        stack_info=self.pyload.debug > 2,
-                    )
-                    self.use_ssl = False
-            else:
-                self.use_ssl = False
-                self.log.warning(self._("*** Use HTTPS is ENABLED but no certificate and/or key file(s) are provided! ***"))
+                )
+                self.pyload.api.kill()
+                return
+            try:
+                self.server.ssl_adapter = BuiltinSSLAdapter(
+                    self.certfile, self.keyfile, self.certchain
+                )
+            except Exception as exc:
+                self.log.fatal(
+                    self._("** FATAL ERROR ** Cannot use HTTPS: {} | Exiting pyLoad").format(exc),
+                    exc_info=self.pyload.debug > 0,
+                    stack_info=self.pyload.debug > 2,
+                )
+                self.pyload.api.kill()
+                return
 
         #: hack cheroot to use our custom logger
-        self.server.error_log = lambda *args, **kwargs: self.log.log(
-            kwargs.get("level", logging.ERROR), args[0], exc_info=self.pyload.debug
+        self.server.error_log = lambda *args, **kwargs: self.log.log(  # type: ignore[method-assign]
+            kwargs.get("level", logging.INFO), args[0], exc_info=self.pyload.debug > 0
         )
 
         self.server.start()
 
-    def stop(self):
+    def stop(self) -> None:
         if not self.develop:
             self.server.stop()
         else:
             pass
             # TODO: Not implemented
 
-    def run(self):
+    def run(self) -> None:
         if self.use_ssl and self.develop:
-            self.log.warning(
+            self.log.fatal(
                 self._(
-                    "Development mode does not support HTTPS, please disable development mode to use HTTPS"
+                    "** FATAL ERROR ** Development mode does not support HTTPS, please disable development mode to use HTTPS | Exiting pyLoad"
                 )
             )
-            self.use_ssl = False
+            self.pyload.api.kill()
+            return
 
         self.log.info(
             self._("Starting webserver: {scheme}://{host}:{port}").format(
@@ -110,12 +119,8 @@ class WebServerThread(threading.Thread):
                 self._run_produc()
 
         except OSError as exc:
-            #: Unfortunately, CherryPy raises socket.error without setting errno :(
-            if (
-                exc.errno in (98, 10013)
-                or isinstance(exc.args[0], str)
-                and ("Errno 98" in exc.args[0] or "WinError 10048" in exc.args[0])
-            ):
+            #: cheroot raises socket.error without errno, the cause is only in the message
+            if f"Errno {errno.EADDRINUSE}" in str(exc) or "WinError 10048" in str(exc):
                 self.log.fatal(
                     self._(
                         "** FATAL ERROR ** Could not start web server - Address Already in Use | Exiting pyLoad"

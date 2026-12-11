@@ -1,6 +1,8 @@
 import json
+import logging
 import os
 import re
+from datetime import datetime
 from html import unescape
 
 import pytest
@@ -116,7 +118,24 @@ def test_logs_page_can_show_all_lines(user_client, log_lines, default_log_option
     assert 'rel="next"' not in html
 
 
-@pytest.mark.parametrize("jump_time", ["2026-12-06T10:00:40", "2026-12-06 10:00:40"])
+def test_logs_page_ignores_a_page_size_that_is_not_offered(
+    user_client, log_lines, default_log_options
+):
+    response = user_client.post("/logs", data={"perpage": "-5"})
+
+    first_shown = LOG_LINE_COUNT - DEFAULT_LINES_PER_PAGE + 1
+    assert _shown_line_numbers(response) == list(range(first_shown, LOG_LINE_COUNT + 1))
+
+
+@pytest.mark.parametrize(
+    "jump_time",
+    [
+        "2026-12-06T10:00:40",
+        "2026-12-06 10:00:40",
+        datetime(2026, 12, 6, 10, 0, 40).astimezone().isoformat(),
+    ],
+    ids=["T separator", "space separator", "with UTC offset"],
+)
 def test_logs_jump_to_time_starts_at_the_first_line_from_then(
     user_client, log_lines, default_log_options, jump_time
 ):
@@ -302,6 +321,31 @@ def test_files_page_lists_a_name_that_is_not_text_without_links(user_client, sto
     assert "delete-entry-" not in html
 
 
+def test_files_page_counts_only_the_items_of_folders_it_can_open(
+    user_client, storage_folder, tmp_path_factory
+):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "secret.txt").write_text("secret")
+    (storage_folder / "escape").symlink_to(outside, target_is_directory=True)
+    (storage_folder / "package").mkdir()
+    (storage_folder / "package" / "first.bin").write_bytes(b"first")
+    (storage_folder / "package" / "second.bin").write_bytes(b"second")
+
+    html = user_client.get("/files").get_data(as_text=True)
+
+    assert "2 items" in html
+    assert "1 item" not in html
+
+
+def test_files_page_reports_a_folder_it_is_not_allowed_to_read(user_client, storage_folder):
+    (storage_folder / "locked").mkdir(mode=0)
+
+    response = user_client.get("/files", query_string={"path": "locked"})
+
+    assert response.status_code == 403
+    assert "pyLoad is not allowed to read this folder." in response.get_data(as_text=True)
+
+
 def test_files_page_reports_a_missing_download_folder(user_client, storage_folder):
     storage_folder.rmdir()
 
@@ -382,6 +426,51 @@ def test_delete_of_a_file_that_is_already_gone_refreshes_the_list(user_client, s
 
     assert response.status_code == 200
     assert "left.txt" in response.get_data(as_text=True)
+
+
+def test_delete_logs_the_path_on_one_line(user_client, storage_folder, caplog):
+    (storage_folder / "first\nsecond").write_text("gone")
+
+    with caplog.at_level(logging.INFO):
+        user_client.post("/fragments/files/delete", data={"path": "first\nsecond"})
+
+    (message,) = [
+        record.getMessage() for record in caplog.records if "deleted" in record.getMessage()
+    ]
+    assert "'first\\nsecond'" in message
+    assert "\n" not in message
+
+
+def test_files_page_logs_a_refused_path_on_one_line(user_client, storage_folder, caplog):
+    with caplog.at_level(logging.WARNING):
+        user_client.get("/files", query_string={"path": "../first\nsecond"})
+
+    (message,) = [
+        record.getMessage() for record in caplog.records if "traversal" in record.getMessage()
+    ]
+    assert "\n" not in message
+
+
+def test_delete_of_a_path_below_a_file_is_not_found(user_client, storage_folder):
+    (storage_folder / "kept.txt").write_text("kept")
+
+    response = user_client.post("/fragments/files/delete", data={"path": "kept.txt/inner"})
+
+    assert response.status_code == 404
+    assert (storage_folder / "kept.txt").exists()
+
+
+def test_delete_reports_what_it_is_not_allowed_to_delete(user_client, storage_folder):
+    (storage_folder / "package").mkdir()
+    (storage_folder / "package" / "kept.bin").write_bytes(b"kept")
+    (storage_folder / "package").chmod(0o500)
+
+    response = user_client.post("/fragments/files/delete", data={"path": "package/kept.bin"})
+
+    (storage_folder / "package").chmod(0o700)
+    assert response.status_code == 200
+    assert json.loads(response.headers["HX-Trigger"])["showToast"]["level"] == "error"
+    assert "kept.bin" in response.get_data(as_text=True)
 
 
 DELETE_PERMISSION = 2

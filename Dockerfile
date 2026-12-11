@@ -22,9 +22,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:${PYTHON_VERSION}-slim
 
-ARG APT_PACKAGES="7zip ffmpeg tesseract-ocr"
+ARG APT_PACKAGES="7zip ffmpeg tesseract-ocr unrar"
 
-RUN apt-get update && \
+# unrar is only in Debian's non-free section
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources && \
+    apt-get update && \
     apt-get install --yes --no-install-recommends $APT_PACKAGES && \
     rm -rf /var/lib/apt/lists/* && \
     useradd --uid 1000 --user-group --home-dir /config --no-create-home pyload && \

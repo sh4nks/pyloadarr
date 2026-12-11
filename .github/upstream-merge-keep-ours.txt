@@ -26,18 +26,23 @@ Dockerfile.armhf
 .dockerignore
 docker/*
 
+# The Python code of the web interface, with the modules this repository deleted
+# (json_blueprint.py, filters.py, globals.py, handlers.py, processors.py)
+src/pyload/webui/webserver_thread.py
+src/pyload/webui/app/*.py
+
+# Tests of the web interface that were changed here
+tests/integration/conftest.py
+tests/integration/test_api.py
+tests/integration/test_auth_permissions.py
+tests/integration/test_session_invalidation.py
+tests/unit/test_api_rate_limit.py
+
 # The old web interface
 src/pyload/webui/app/themes/modern/*
 src/pyload/webui/app/themes/pyplex/*
-src/pyload/webui/app/blueprints/json_blueprint.py
 src/pyload/webui/app/static/qr-redirector.html
 tests/integration/test_config_injection.py
-
-# Registries folded into the app factory, src/pyload/webui/app/__init__.py
-src/pyload/webui/app/filters.py
-src/pyload/webui/app/globals.py
-src/pyload/webui/app/handlers.py
-src/pyload/webui/app/processors.py
 
 # The new web interface: pyLoad has no such files, but git follows a deleted file to one
 # that resembles it (the favicon) and would apply pyLoad's changes there

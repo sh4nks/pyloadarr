@@ -213,7 +213,7 @@ class TestAdminOnlyAuthenticationDetails:
                 headers={API_KEY_HEADER: user_api_key},
             )
 
-            assert response.status_code == 401
+            assert response.status_code == 403
         finally:
             response = resilient_client.post(
                 "/api/remove_user",

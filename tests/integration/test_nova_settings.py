@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -613,19 +614,11 @@ def test_change_password(user_client, pyload_core, temporary_user):
     assert f'hx-post="{path}"' in response.get_data(as_text=True)
     assert "nova_temporary" in response.get_data(as_text=True)
 
-    attempts = [
-        ("first password", "new", "different"),
-        ("first password", "", ""),
-        ("wrong password", "new", "new"),
-    ]
-    for current, new, repeat in attempts:
+    assert 'name="current_password"' not in response.get_data(as_text=True)
+
+    for new, repeat in [("new", "different"), ("", "")]:
         response = user_client.post(
-            path,
-            data={
-                "current_password": current,
-                "new_password": new,
-                "new_password_repeat": repeat,
-            },
+            path, data={"new_password": new, "new_password_repeat": repeat}
         )
         assert 'class="notice notice-error"' in response.get_data(as_text=True)
         assert "HX-Trigger" not in response.headers
@@ -633,15 +626,99 @@ def test_change_password(user_client, pyload_core, temporary_user):
 
     response = user_client.post(
         path,
+        data={"new_password": "second password", "new_password_repeat": "second password"},
+    )
+    assert _events(response)["closeDialog"] == {"id": "settings-dialog"}
+    assert api.check_auth(temporary_user.name, "second password")
+    assert not api.check_auth(temporary_user.name, "first password")
+    stored = _user_named(pyload_core, temporary_user.name)
+    assert (stored.role, stored.permission) == (temporary_user.role, temporary_user.permission)
+
+
+@pytest.fixture
+def own_account(pyload_core, list_only_client):
+    return SimpleNamespace(
+        client=list_only_client,
+        password="nova_list_only_password",
+        user=_user_named(pyload_core, "nova_list_only"),
+    )
+
+
+def test_user_changes_the_own_password_with_the_current_one(pyload_core, own_account):
+    path = f"/fragments/users/{own_account.user.id}/password"
+    api = pyload_core.api
+
+    assert 'name="current_password"' in own_account.client.get(path).get_data(as_text=True)
+
+    response = own_account.client.post(
+        path,
         data={
-            "current_password": "first password",
+            "current_password": "wrong password",
+            "new_password": "second password",
+            "new_password_repeat": "second password",
+        },
+    )
+    assert 'class="notice notice-error"' in response.get_data(as_text=True)
+    assert api.check_auth(own_account.user.name, own_account.password)
+
+    response = own_account.client.post(
+        path,
+        data={
+            "current_password": own_account.password,
             "new_password": "second password",
             "new_password_repeat": "second password",
         },
     )
     assert _events(response)["closeDialog"] == {"id": "settings-dialog"}
-    assert api.check_auth(temporary_user.name, "second password")
-    assert not api.check_auth(temporary_user.name, "first password")
+    assert api.check_auth(own_account.user.name, "second password")
+
+
+def test_user_manages_the_own_api_keys(pyload_core, own_account):
+    path = f"/fragments/users/{own_account.user.id}/apikeys"
+    api = pyload_core.api
+
+    assert own_account.client.get(path).status_code == 200
+
+    response = own_account.client.post(
+        path, data={"name": "own key", "password": own_account.password}
+    )
+    (stored,) = api.get_apikeys(own_account.user.name)["data"]
+    assert stored["name"] == "own key"
+    assert 'id="new-apikey"' in response.get_data(as_text=True)
+
+    response = own_account.client.post(f"{path}/{stored['id']}/delete")
+    assert response.status_code == 200
+    assert api.get_apikeys(own_account.user.name)["data"] == []
+
+
+def test_user_does_not_reach_the_account_of_another_user(
+    pyload_core, own_account, temporary_user
+):
+    other = f"/fragments/users/{temporary_user.id}"
+    passwords = {"new_password": "taken over", "new_password_repeat": "taken over"}
+
+    assert own_account.client.get(f"{other}/password").status_code == 403
+    assert own_account.client.post(f"{other}/password", data=passwords).status_code == 403
+    assert own_account.client.get(f"{other}/apikeys").status_code == 403
+    assert own_account.client.post(f"{other}/apikeys").status_code == 403
+    assert own_account.client.post(f"{other}/apikeys/1/delete").status_code == 403
+    assert pyload_core.api.check_auth(temporary_user.name, "first password")
+
+
+def test_account_page_offers_the_own_password_and_api_keys(own_account):
+    html = own_account.client.get("/account").get_data(as_text=True)
+
+    assert f'hx-get="/fragments/users/{own_account.user.id}/password"' in html
+    assert f'hx-get="/fragments/users/{own_account.user.id}/apikeys"' in html
+    assert 'id="settings-dialog" class="dialog" aria-labelledby="settings-dialog-title"' in html
+    assert 'href="/account" aria-current="page"' in html
+
+
+def test_account_page_sends_anonymous_users_to_login(anonymous_client):
+    response = anonymous_client.get("/account")
+
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/login?next=account"
 
 
 def test_api_keys(user_client, pyload_core, temporary_user):

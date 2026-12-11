@@ -8,10 +8,12 @@ on:
     branches:
       - develop
       - main
+      - pyloadarr
   push:
     branches:
       - develop
       - main
+      - pyloadarr
     tags:
       - "v*"
   workflow_dispatch:

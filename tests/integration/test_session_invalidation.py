@@ -52,7 +52,7 @@ def test_set_user_permission_invalidates_logged_in_user(app, api_key, resilient_
         assert response.status_code == 200
 
         response = user_client.get("/api/get_userdir")
-        assert response.status_code == 401
+        assert response.status_code == 403
     finally:
         _remove_user(resilient_client, api_key, username)
 
@@ -75,7 +75,7 @@ def test_set_user_permission_invalidates_the_current_session(
         assert response.status_code == 200
 
         response = user_client.get("/api/get_userdir")
-        assert response.status_code == 401
+        assert response.status_code == 403
     finally:
         _remove_user(resilient_client, api_key, username)
 

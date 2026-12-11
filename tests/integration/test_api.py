@@ -3,6 +3,9 @@ from io import BytesIO
 
 import pytest
 
+from pyload.webui.app.api_docs.openapi_specification_generator import (
+    OpenAPISpecificationGenerator,
+)
 
 API_KEY_HEADER = "X-API-KEY"
 
@@ -22,6 +25,80 @@ def test_oversized_multipart_api_upload_returns_413(app, resilient_client, api_k
 
     assert response.status_code == 413
     assert response.json == {"error": "Request body too large"}
+
+
+@pytest.mark.parametrize("value", ['a"b', "a\\", "it's", "http://host/file%20name.zip"])
+def test_string_parameter_reaches_the_api_method_unchanged(
+    pyload_core, resilient_client, api_key, monkeypatch, value
+):
+    monkeypatch.setattr(pyload_core.api, "user_exists", lambda username: username)
+
+    response = resilient_client.get(
+        "/api/user_exists",
+        query_string={"username": value},
+        headers={API_KEY_HEADER: api_key},
+    )
+
+    assert response.status_code == 200
+    assert response.json == value
+
+
+@pytest.mark.parametrize(
+    "request_options",
+    [
+        {"data": "{not json", "content_type": "application/json"},
+        {"data": "[1]", "content_type": "application/json"},
+        {"query_string": {"no_such_parameter": "1"}},
+        {"query_string": {"category": "general"}},
+    ],
+    ids=["invalid json", "json list", "unknown parameter", "missing parameter"],
+)
+def test_malformed_api_call_returns_400(resilient_client, api_key, request_options):
+    response = resilient_client.get(
+        "/api/get_config_value", headers={API_KEY_HEADER: api_key}, **request_options
+    )
+
+    assert response.status_code == 400
+    assert response.json["error"]
+
+
+def test_multipart_api_call_without_a_file_returns_400(resilient_client, api_key):
+    response = resilient_client.post(
+        "/api/check_online_status_container",
+        data={"urls": "[]"},
+        content_type="multipart/form-data",
+        headers={API_KEY_HEADER: api_key},
+    )
+
+    assert response.status_code == 400
+    assert response.json == {"error": "No file uploaded"}
+
+
+def test_openapi_spec_has_null_as_a_type_of_optional_values(resilient_client):
+    response = resilient_client.get("/api/openapi.json", auth=("pyload", "pyload"))
+
+    request_body = response.json["paths"]["/api/parse_urls"]["post"]["requestBody"]
+    url = request_body["content"]["application/json"]["schema"]["properties"]["url"]
+    assert url["oneOf"] == [{"type": "string"}, {"type": "null"}]
+    assert '"nullable"' not in response.get_data(as_text=True)
+
+
+def test_openapi_spec_reads_optional_values_written_with_a_bar():
+    class ApiWithOneMethod:
+        def _required_http_method_for_api(self, name):
+            return "POST"
+
+        def find(self, names: list[str] | None = None) -> None:
+            pass
+
+    spec = OpenAPISpecificationGenerator(api=ApiWithOneMethod()).generate_openapi_json()
+
+    request_body = spec["paths"]["/api/find"]["post"]["requestBody"]
+    names = request_body["content"]["application/json"]["schema"]["properties"]["names"]
+    assert names["oneOf"] == [
+        {"type": "array", "items": {"type": "string"}},
+        {"type": "null"},
+    ]
 
 
 class TestAuthorization:

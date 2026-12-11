@@ -2036,14 +2036,26 @@
                 "type": "object",
                 "properties": {
                   "html": {
-                    "type": "string",
-                    "nullable": true,
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
                     "default": null,
                     "description": "html source"
                   },
                   "url": {
-                    "type": "string",
-                    "nullable": true,
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
                     "default": null,
                     "description": "url to load html source from"
                   }
@@ -2563,11 +2575,17 @@
                     "type": "string"
                   },
                   "arguments": {
-                    "type": "array",
-                    "items": {
-                      "type": "object"
-                    },
-                    "nullable": true
+                    "oneOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "parse_arguments": {
                     "type": "boolean",
@@ -2980,16 +2998,28 @@
                     "type": "string"
                   },
                   "password": {
-                    "type": "string",
-                    "nullable": true,
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
                     "default": null
                   },
                   "options": {
-                    "type": "object",
-                    "additionalProperties": {
-                      "type": "object"
-                    },
-                    "nullable": true,
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
                     "default": null
                   }
                 },

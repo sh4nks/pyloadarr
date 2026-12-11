@@ -1089,7 +1089,7 @@ def test_edit_package(user_client, pyload_core, package_id):
     assert 'value="kept folder"' in response.get_data(as_text=True)
 
     response = user_client.post(
-        path, data={"name": "nova renamed", "folder": "new/folder", "password": "pw"}
+        path, data={"name": "nova renamed", "folder": "new_folder", "password": "pw"}
     )
     events = json.loads(response.headers["HX-Trigger"])
     assert events["closeDialog"] == {"id": "edit-package"}
@@ -1098,6 +1098,19 @@ def test_edit_package(user_client, pyload_core, package_id):
     assert package.name == "nova renamed"
     assert package.folder == "new_folder"
     assert package.password == "pw"
+
+
+def test_edit_package_shows_the_folder_as_it_was_stored(user_client, pyload_core, package_id):
+    response = user_client.post(
+        f"/fragments/packages/{package_id}/edit",
+        data={"name": "nova renamed", "folder": "new/folder", "password": ""},
+    )
+    html = response.get_data(as_text=True)
+
+    assert json.loads(response.headers["HX-Trigger"]) == {"packagesChanged": True}
+    assert 'class="notice notice-error"' in html
+    assert 'value="new_folder"' in html
+    assert pyload_core.api.get_package_info(package_id).name == "nova renamed"
 
 
 def test_extract_is_hidden_without_the_addon(user_client, package_id):

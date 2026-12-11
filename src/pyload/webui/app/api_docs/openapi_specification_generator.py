@@ -8,9 +8,9 @@
 #            \/
 
 import inspect
-import sys
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from enum import IntEnum, Enum
+from types import UnionType
 from typing import get_origin, get_args, Union, Any, Type, Optional
 
 from pydantic import BaseModel
@@ -66,13 +66,6 @@ class OpenAPISpecificationGenerator:
 
     def generate_openapi_json(self) -> dict[str, Any]:
         """Generate OpenAPI documentation by introspecting the API module"""
-        if sys.version_info < (3, 11):
-            self.spec["info"]["description"] = """
-            WARNING: due to bugs with subclass checks in earlier Python versions we require the min version to be 3.11
-            Update your Python version to retrieve the full OpenAPI specification
-            """
-            return self.spec
-
         for name, method in inspect.getmembers(self.api, predicate=inspect.ismethod):
             rest_method = self.api._required_http_method_for_api(name)
             if name.startswith('_') or name in legacy_map.values() or rest_method is None:
@@ -114,7 +107,9 @@ class OpenAPISpecificationGenerator:
 
         return self.spec
 
-    def _build_request_with_query_params(self, docstring_lines, method_params) -> list[dict[str, Any]]:
+    def _build_request_with_query_params(
+        self, docstring_lines: list[str], method_params: dict[str, inspect.Parameter]
+    ) -> list[dict[str, Any]]:
         query_params = []
         for param_name, param in method_params.items():
             param_info: dict[str, Any] = {
@@ -137,7 +132,9 @@ class OpenAPISpecificationGenerator:
 
         return query_params
 
-    def _build_post_request_with_request_body(self, docstring_lines, method_params) -> dict[str, Any]:
+    def _build_post_request_with_request_body(
+        self, docstring_lines: list[str], method_params: dict[str, inspect.Parameter]
+    ) -> dict[str, Any]:
         request_body_schema: dict[str, Any] = {
             "type": "object",
             "properties": {}
@@ -177,23 +174,23 @@ class OpenAPISpecificationGenerator:
             }
         }
 
-    def _is_primitive_type(self, annotation) -> bool:
+    def _is_primitive_type(self, annotation: Any) -> bool:
         return annotation in PRIMITIVE_TYPE_MAP or (isinstance(annotation, type) and issubclass(annotation, Enum))
 
-    def _parse_parameter_docstring(self, docstring_lines, param_name) -> Optional[str]:
+    def _parse_parameter_docstring(self, docstring_lines: list[str], param_name: str) -> Optional[str]:
         for line in docstring_lines:
             if "".join([":param ", param_name, ": "]) in line:
                 return line.split(": ", 1)[1]
         return None
 
-    def _build_response(self, docstring_lines, method) -> dict[str, Any]:
+    def _build_response(self, docstring_lines: list[str], method: Callable[..., Any]) -> dict[str, Any]:
         response: dict[str, Any] = {"description": ""}
 
         if response_description := self._parse_response_docstring(docstring_lines):
             response["description"] = response_description
 
         return_type = inspect.signature(method).return_annotation
-        response_schema = self._get_openapi_type_for_annotation(return_type)
+        response_schema = None if return_type is None else self._get_openapi_type_for_annotation(return_type)
         if isinstance(return_type, type) and issubclass(return_type, BaseModel):
             self._register_pydantic_model(return_type)
             response_schema = {
@@ -210,13 +207,13 @@ class OpenAPISpecificationGenerator:
 
         return response
 
-    def _parse_response_docstring(self, docstring_lines) -> Optional[str]:
+    def _parse_response_docstring(self, docstring_lines: list[str]) -> Optional[str]:
         for line in docstring_lines:
             if ":return: " in line:
                 return line.split(": ", 1)[1]
         return None
 
-    def _register_pydantic_model(self, model: Type[BaseModel]):
+    def _register_pydantic_model(self, model: Type[BaseModel]) -> None:
         model_name = model.__name__
 
         if model_name in self.spec["components"]["schemas"].keys():
@@ -229,8 +226,8 @@ class OpenAPISpecificationGenerator:
             if isinstance(field_type, type) and issubclass(field_type, BaseModel):
                 self._register_pydantic_model(field_type)
             # Handle generic types like List[InnerModel], Optional[InnerModel], etc.
-            elif hasattr(field_type, '__args__'):
-                for arg in field_type.__args__:
+            elif args := get_args(field_type):
+                for arg in args:
                     if isinstance(arg, type) and issubclass(arg, BaseModel):
                         self._register_pydantic_model(arg)
             elif isinstance(field_type, type) and issubclass(field_type, IntEnum):
@@ -241,7 +238,7 @@ class OpenAPISpecificationGenerator:
 
         self.spec["components"]["schemas"][model_name] = schema
 
-    def _register_enum(self, model: Type[IntEnum]):
+    def _register_enum(self, model: Type[IntEnum]) -> None:
         enum_members = inspect.getmembers(model, lambda m: isinstance(m, model))
         if model.__name__ not in self.spec["components"]["schemas"].keys():
             self.spec["components"]["schemas"][model.__name__] = {
@@ -250,11 +247,8 @@ class OpenAPISpecificationGenerator:
                 "x-enum-varnames": [name for name, _ in enum_members]
             }
 
-    def _get_openapi_type_for_annotation(self, annotation) -> Optional[dict[str, Any]]:
+    def _get_openapi_type_for_annotation(self, annotation: Any) -> dict[str, Any]:
         """Convert Python type annotation to OpenAPI schema"""
-        if annotation is None:
-            return None
-
         if isinstance(annotation, type):
             if issubclass(annotation, Hashable) and annotation in PRIMITIVE_TYPE_MAP:
                 return PRIMITIVE_TYPE_MAP[annotation].copy()
@@ -286,17 +280,13 @@ class OpenAPISpecificationGenerator:
             }
 
         # Union types (Optional is Union[T, None])
-        if origin is Union:
-            # If one of the types is None, treat it as nullable
-            no_none_types = [arg for arg in args if arg is not type(None)]
-            if len(no_none_types) == 1 and len(args) == 2:
-                schema = self._get_openapi_type_for_annotation(no_none_types[0])
-                schema["nullable"] = True
-                return schema
-
-            # Otherwise, use oneOf for true unions
+        if origin in (Union, UnionType):
+            # OpenAPI 3.1 has no "nullable": None is a type of its own
             return {
-                "oneOf": [self._get_openapi_type_for_annotation(arg) for arg in args]
+                "oneOf": [
+                    {"type": "null"} if arg is type(None) else self._get_openapi_type_for_annotation(arg)
+                    for arg in args
+                ]
             }
 
         object_types = [Any, object]
@@ -305,11 +295,11 @@ class OpenAPISpecificationGenerator:
 
         raise ValueError(f"Unexpected type annotation {annotation} with origin {origin}")
 
-    def _remove_additional_properties_keys(self):
+    def _remove_additional_properties_keys(self) -> None:
         """Recursively remove 'additionalProperties' key from all object schemas
         if it exists — this mimics older pydantic behavior where it was often omitted.
         """
-        def recurse(node):
+        def recurse(node: Any) -> None:
             if isinstance(node, dict):
                 # Remove the key entirely if present (even if true/false/object)
                 node.pop("additionalProperties", None)

@@ -190,11 +190,6 @@ a {
   color: var(--text);
 }
 
-.user-name {
-  padding: 0 0.5rem;
-  color: var(--text-muted);
-}
-
 /* Status bar */
 
 .status {
@@ -1245,10 +1240,6 @@ code {
 }
 
 @media (max-width: 640px) {
-  .user-name {
-    display: none;
-  }
-
   .file-changed {
     display: none;
   }

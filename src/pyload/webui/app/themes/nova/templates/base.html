@@ -50,7 +50,7 @@
       {% if perms.ADD %}
       <button type="button" class="button button-small button-primary" data-open-dialog="add-package">{{ _('Add Package') }}</button>
       {% endif %}
-      <span class="user-name">{{ user.name }}</span>
+      {{ nav_link('app.account', user.name) }}
       {{ nav_link('app.info', _('Info')) }}
       <form class="logout-form" method="post" action="{{ url_for('app.logout') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

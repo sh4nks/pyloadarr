@@ -25,6 +25,7 @@ Install [uv](https://docs.astral.sh/uv/), then:
     uv run pytest
     uv run ruff check
     uv run ruff format --check
+    make typing
 
 -   Add or adapt a test in `tests/integration/test_nova_*.py` for a change to a page or a
     fragment, and in `tests/integration/test_nova_browser.py` for a change to a script.
@@ -33,6 +34,10 @@ Install [uv](https://docs.astral.sh/uv/), then:
     `uv run pytest --deselect tests/integration/test_nova_browser.py`.
 -   Do not reformat files that come from upstream. `ruff format` only applies to files this
     fork added; `src/`, `tests/` and `bin/` are excluded from it on purpose.
+-   The web interface in `src/pyload/webui/app` is fully annotated and checked with mypy
+    in strict mode. Code that follows upstream gets no annotations: the core modules the
+    web interface calls have a stub (`.pyi`) in `typings/` instead, and plugins have
+    neither. `make typing` also compares those stubs with the code they describe.
 -   The web interface is server-rendered Jinja with htmx and hand-written CSS. There is no
     Node toolchain, and new scripts are vendored into the theme.
 -   If you change the API, regenerate its specification with

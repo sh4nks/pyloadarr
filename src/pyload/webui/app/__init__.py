@@ -8,16 +8,21 @@
 #            \/
 
 import os
+from collections.abc import Mapping
 from functools import cache
+from typing import Any
 
 import flask
 import jinja2
+from flask.typing import ResponseReturnValue
 from flask_wtf.csrf import CSRFError
+from werkzeug.exceptions import InternalServerError, NotFound
 from werkzeug.local import LocalProxy
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from pyload import APPID
+from pyload.core import Core
 from pyload.core.api import Perms
 from pyload.core.utils import format
 
@@ -26,9 +31,10 @@ from .blueprints import api_bp, app_bp, cnl_bp, fragments_bp, settings_fragments
 from .config import flask_config
 from .extensions import api, babel, compress, csrf, session, themes
 from .helpers import JSONProvider, has_service, render_template
+from .htmx import send_browser_to_login
 
 
-def create_app(core, config_overrides=None):
+def create_app(core: Core, config_overrides: Mapping[str, Any] | None = None) -> flask.Flask:
     app = flask.Flask(__name__)
 
     configure_app(app, core, config_overrides)
@@ -43,8 +49,10 @@ def create_app(core, config_overrides=None):
     return app
 
 
-def configure_app(app, core, config_overrides):
-    app.logger = core.log.getChild("webui")
+def configure_app(
+    app: flask.Flask, core: Core, config_overrides: Mapping[str, Any] | None
+) -> None:
+    app.logger = core.log.getChild("webui")  # pyright: ignore[reportAttributeAccessIssue]
     app.json = JSONProvider(app)
 
     app.config.from_mapping(flask_config(core))
@@ -64,25 +72,25 @@ def configure_app(app, core, config_overrides):
     app.jinja_env.bytecode_cache = jinja2.FileSystemBytecodeCache(jinja_cache)
 
 
-def configure_proxy_fix(app, trusted_proxy_count):
+def configure_proxy_fix(app: flask.Flask, trusted_proxy_count: int) -> None:
     if trusted_proxy_count < 0:
         raise ValueError("Trusted proxy count must not be negative")
 
     if trusted_proxy_count:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxy_count)
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=trusted_proxy_count)  # type: ignore[method-assign]
 
 
-def configure_path_prefix(app):
+def configure_path_prefix(app: flask.Flask) -> None:
     """
     Serve the app under its path prefix, while Click'N'Load, which browsers
     only look for at the root, stays there.
     """
     path_prefix = app.config["APPLICATION_ROOT"].rstrip("/")
     if path_prefix:
-        app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {path_prefix: app.wsgi_app})
+        app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {path_prefix: app.wsgi_app})  # type: ignore[method-assign]
 
 
-def configure_extensions(app, core):
+def configure_extensions(app: flask.Flask, core: Core) -> None:
     app.extensions["pyload_api"] = core.api
     app.extensions["login_throttle"] = FailedLoginThrottle()
 
@@ -93,7 +101,7 @@ def configure_extensions(app, core):
     themes.init_app(app, app_identifier=APPID, theme_url_prefix="/web/_themes")
 
 
-def configure_blueprints(app):
+def configure_blueprints(app: flask.Flask) -> None:
     app.register_blueprint(app_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(cnl_bp)
@@ -101,14 +109,14 @@ def configure_blueprints(app):
     app.register_blueprint(settings_fragments_bp)
 
 
-def configure_template_filters(app):
+def configure_template_filters(app: flask.Flask) -> None:
     app.jinja_env.filters["formatsize"] = format.size
     app.jinja_env.globals["has_service"] = has_service
 
 
-def configure_context_processors(app):
+def configure_context_processors(app: flask.Flask) -> None:
     @app.context_processor
-    def inject_user():
+    def inject_user() -> dict[str, Any]:
         return {
             "user": current_user,
             "perms": {
@@ -117,7 +125,7 @@ def configure_context_processors(app):
         }
 
     @app.context_processor
-    def inject_server_status():
+    def inject_server_status() -> dict[str, Any]:
         if not current_user.is_authenticated:
             return {"status": {}}
 
@@ -125,18 +133,18 @@ def configure_context_processors(app):
         return {"status": read_when_rendered}
 
 
-def configure_before_handlers(app):
+def configure_before_handlers(app: flask.Flask) -> None:
     @app.before_request
-    def enforce_path_prefix():
+    def enforce_path_prefix() -> None:
         path_prefix = app.config["APPLICATION_ROOT"].rstrip("/")
         is_under_prefix = flask.request.script_root == path_prefix
         if not is_under_prefix and flask.request.blueprint != cnl_bp.name:
             flask.abort(404)
 
 
-def configure_after_handlers(app):
+def configure_after_handlers(app: flask.Flask) -> None:
     @app.after_request
-    def set_security_headers(response):
+    def set_security_headers(response: flask.Response) -> flask.Response:
         if not api.get_config_value("webui", "allow_iframe"):
             response.headers["Content-Security-Policy"] = "frame-ancestors 'self';"
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
@@ -148,21 +156,25 @@ def configure_after_handlers(app):
         return response
 
 
-def configure_errorhandlers(app):
+def configure_errorhandlers(app: flask.Flask) -> None:
     @app.errorhandler(CSRFError)
-    def csrf_token_invalid(error):
+    def csrf_token_invalid(error: CSRFError) -> ResponseReturnValue:
         app.logger.debug(f"CSRF Error: {error.description}")
         if flask.request.is_json:
             return flask.jsonify({"error": "CSRF token is invalid"}), 400
-        return "CSRF token is invalid", 400
+        if current_user.is_authenticated:
+            return "CSRF token is invalid", 400
+        if "HX-Request" in flask.request.headers:
+            return send_browser_to_login()
+        return flask.redirect(flask.url_for("app.login"))
 
     @app.errorhandler(404)
-    def page_not_found(error):
+    def page_not_found(error: NotFound) -> ResponseReturnValue:
         app.logger.debug(f"Error 404 - Requested URL: {flask.request.base_url}")
         messages = [f"Error {error.code}: {error.description}"]
         return render_template("error.html", messages=messages), 404
 
     @app.errorhandler(500)
-    def server_error_page(error):
+    def server_error_page(error: InternalServerError) -> ResponseReturnValue:
         messages = ["Error: exception occurred while processing the request"]
         return render_template("error.html", messages=messages), 500

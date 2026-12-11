@@ -5,6 +5,7 @@ import sys
 from logging import getLogger
 
 import flask
+from flask.typing import ResponseReturnValue
 from flask_babelplus import gettext as _
 
 from pyload import APPID, PKGDIR
@@ -39,28 +40,28 @@ log = getLogger(APPID)
 
 
 @bp.route("/favicon.ico", endpoint="favicon")
-def favicon():
+def favicon() -> ResponseReturnValue:
     location = static_file_url("img/favicon.ico")
     return flask.redirect(location)
 
 
 @bp.route("/robots.txt", endpoint="robots")
-def robots():
+def robots() -> ResponseReturnValue:
     return flask.Response("User-agent: *\nDisallow: /", mimetype="text/plain")
 
 
 @bp.route("/manifest.json", endpoint="manifest")
-def manifest():
+def manifest() -> ResponseReturnValue:
     return flask.Response(render_template("manifest.json"), mimetype="application/manifest+json")
 
 
-def is_default_login(user, password):
+def is_default_login(user: str, password: str) -> bool:
     core = api.pyload
     return (user, password) == (core.DEFAULT_USERNAME, core.DEFAULT_PASSWORD)
 
 
 @bp.route("/login", methods=["GET", "POST"], endpoint="login")
-def login():
+def login() -> ResponseReturnValue:
     next_url = get_redirect_url(fallback="app.dashboard")
 
     if flask.request.method == "POST":
@@ -83,7 +84,7 @@ def login():
         if is_default_login(user, password):
             logout_user()
             flask.session[PASSWORD_SETUP_USER] = user
-            flask.current_app.session_interface.regenerate(flask.session)
+            flask.current_app.session_interface.regenerate(flask.session)  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
             log.info(f"User '{sanitized_user}' has to replace the default password [CLIENT: {client_ip}]")
             return flask.redirect(flask.url_for("app.set_password"))
 
@@ -104,7 +105,7 @@ def login():
 
 
 @bp.route("/set-password", methods=["GET", "POST"], endpoint="set_password")
-def set_password():
+def set_password() -> ResponseReturnValue:
     user = flask.session.get(PASSWORD_SETUP_USER)
     if not user:
         return flask.redirect(flask.url_for("app.login"))
@@ -131,7 +132,7 @@ def set_password():
 
 
 @bp.route("/logout", methods=["POST"], endpoint="logout")
-def logout():
+def logout() -> ResponseReturnValue:
     if current_user.is_authenticated:
         log.info(f"User '{current_user.name}' logged out")
     logout_user()
@@ -139,10 +140,9 @@ def logout():
 
 
 @bp.route("/", endpoint="index")
-@bp.route("/home", endpoint="home")
 @bp.route("/dashboard", endpoint="dashboard")
 @login_required("LIST")
-def dashboard():
+def dashboard() -> ResponseReturnValue:
     return render_template(
         "dashboard.html", downloads=api.status_downloads(), overview=overview()
     )
@@ -150,7 +150,7 @@ def dashboard():
 
 @bp.route("/queue", endpoint="queue")
 @login_required("LIST")
-def queue():
+def queue() -> ResponseReturnValue:
     queue = api.get_queue()
     queue.sort(key=lambda x: x.order)
 
@@ -159,7 +159,7 @@ def queue():
 
 @bp.route("/collector", endpoint="collector")
 @login_required("LIST")
-def collector():
+def collector() -> ResponseReturnValue:
     queue = api.get_collector()
     queue.sort(key=lambda x: x.order)
 
@@ -168,7 +168,7 @@ def collector():
 
 @bp.route("/files", endpoint="files")
 @login_required("DOWNLOAD")
-def files():
+def files() -> ResponseReturnValue:
     root = api.get_config_value("general", "storage_folder")
     if not os.path.isdir(root):
         messages = ["Download directory not found."]
@@ -177,24 +177,28 @@ def files():
     try:
         listing = file_browser.list_folder(root, flask.request.args.get("path", ""))
     except file_browser.OutsideStorageFolder:
-        log.warning(f"Path traversal attempt blocked: {flask.request.args.get('path')}")
+        log.warning(f"Path traversal attempt blocked: {flask.request.args.get('path')!r}")
         flask.abort(403)
     except (FileNotFoundError, NotADirectoryError):
         flask.abort(404)
+    except PermissionError:
+        return render_base([_("pyLoad is not allowed to read this folder.")]), 403
 
     return render_template("files.html", listing=listing, free_space=format.size(fs.free_space(root)))
 
 
 @bp.route("/files/get/<path:path>", endpoint="get_file")
 @login_required("DOWNLOAD")
-def get_file(path):
+def get_file(path: str) -> ResponseReturnValue:
     storage_folder = api.get_config_value("general", "storage_folder")
+    if not fs.is_within_directory(storage_folder, os.path.join(storage_folder, path)):
+        flask.abort(404)
     return flask.send_from_directory(storage_folder, path, as_attachment=True)
 
 
 @bp.route("/settings", endpoint="settings")
 @login_required("SETTINGS")
-def settings():
+def settings() -> ResponseReturnValue:
     conf = api.get_config()
     plugin = api.get_plugin_config()
 
@@ -204,13 +208,19 @@ def settings():
     return render_template("settings.html", conf={"plugin": plugin_menu, "general": conf_menu})
 
 
+@bp.route("/account", endpoint="account")
+@login_required("ANY")
+def account() -> ResponseReturnValue:
+    return render_template("account.html")
+
+
 @bp.route("/logs", methods=["GET", "POST"], endpoint="logs")
 @bp.route("/logs/<int:start_line>", methods=["GET", "POST"], endpoint="logs")
 @login_required("LOGS")
-def logs(start_line=-1):
+def logs(start_line: int = -1) -> ResponseReturnValue:
     s = flask.session
     per_page = s.get("perpage", 34)
-    reversed = s.get("reversed", False)
+    newest_first = s.get("reversed", False)
 
     warning = ""
     conf = api.get_config_value("log", "filelog")
@@ -223,17 +233,18 @@ def logs(start_line=-1):
     if flask.request.method == "POST":
         try:
             from_form = flask.request.form["from"]
-            fro = datetime.datetime.fromisoformat(from_form)
-        except Exception:
+            jump_time = datetime.datetime.fromisoformat(from_form)
+            fro = jump_time.astimezone().replace(tzinfo=None) if jump_time.tzinfo else jump_time
+        except (KeyError, ValueError):
             pass
 
         per_page = flask.request.form.get("perpage", 34, type=int)
+        if per_page not in dict(per_page_selection):
+            per_page = 34
         s["perpage"] = per_page
 
-        reversed = bool(flask.request.form.get("reversed", False))
-        s["reversed"] = reversed
-
-        # s.modified = True
+        newest_first = bool(flask.request.form.get("reversed", False))
+        s["reversed"] = newest_first
 
     log_entries = api.get_log()
     if not per_page:
@@ -244,27 +255,28 @@ def logs(start_line=-1):
             1 if len(log_entries) - per_page + 1 < 1 or per_page == 0 else len(log_entries) - per_page + 1
         )
 
-    if isinstance(fro, datetime.datetime):  #: we will search for datetime.datetime
+    if fro is not None:  #: we will search for datetime.datetime
         start_line = -1
 
     data = []
     inpage_counter = 0
     for counter, logline in enumerate(log_entries, start=1):
         if counter >= start_line:
-            try:
-                date, time, level, source, message = _RE_LOGLINE.match(logline).groups()
+            match = _RE_LOGLINE.match(logline)
+            if match:
+                date, time, level, source, message = match.groups()
                 dtime = datetime.datetime.strptime(
                     date + " " + time, "%Y-%m-%d %H:%M:%S"
                 )
                 message = message.strip()
-            except (AttributeError, IndexError):
+            else:
                 dtime = None
                 date = "?"
                 time = " "
                 level = "?"
                 source = "?"
                 message = logline
-            if start_line == -1 and dtime is not None and fro <= dtime:
+            if start_line == -1 and fro is not None and dtime is not None and fro <= dtime:
                 start_line = counter  #: found our datetime.datetime
 
             if start_line >= 0:
@@ -292,14 +304,14 @@ def logs(start_line=-1):
     if fro is None:  #: still not set, empty log?
         fro = datetime.datetime.now()
 
-    if reversed:
+    if newest_first:
         data.reverse()
 
     context = {
         "warning": warning,
         "log": data,
         "from": fro.strftime("%Y-%m-%d %H:%M:%S"),
-        "reversed": reversed,
+        "reversed": newest_first,
         "perpage": per_page,
         "perpage_p": sorted(per_page_selection),
         "iprev": max(start_line - per_page, 1),
@@ -310,7 +322,7 @@ def logs(start_line=-1):
 
 @bp.route("/info", endpoint="info")
 @login_required("STATUS")
-def info():
+def info() -> ResponseReturnValue:
     conf = api.get_config_dict()
     extra = os.uname() if hasattr(os, "uname") else tuple()
 

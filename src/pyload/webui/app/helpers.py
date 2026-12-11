@@ -1,5 +1,6 @@
 import json
-from functools import wraps
+from collections.abc import Sequence
+from typing import Any
 
 import flask
 import flask_themes2
@@ -14,30 +15,30 @@ class JSONProvider(flask.json.provider.JSONProvider):
     Plain `json` output, which API clients rely on byte for byte.
     """
 
-    def dumps(self, obj, **kwargs):
+    def dumps(self, obj: Any, **kwargs: Any) -> str:
         kwargs.setdefault("default", dict)
         return json.dumps(obj, **kwargs)
 
-    def loads(self, s, **kwargs):
+    def loads(self, s: str | bytes, **kwargs: Any) -> Any:
         return json.loads(s, **kwargs)
 
 
-def render_base(messages):
+def render_base(messages: Sequence[str]) -> str:
     return render_template("base.html", messages=messages)
 
 
 THEME_ID = "nova"
 
 
-def static_file_url(filename):
+def static_file_url(filename: str) -> str:
     return flask_themes2.static_file_url(THEME_ID, filename)
 
 
-def render_template(template, **context):
+def render_template(template: str, **context: Any) -> str:
     return flask_themes2.render_theme_template(THEME_ID, template, **context)
 
 
-def has_service(service_name):
+def has_service(service_name: str) -> bool:
     try:
         plugin, func = service_name.split(".")
     except ValueError:
@@ -46,25 +47,7 @@ def has_service(service_name):
     return api.has_service(plugin, func)
 
 
-def config_check(config_key: list[str], not_found_msg: str = "Not Found"):
-    """
-    Decorator factory: Checks [config_key] config value and aborts with 404 if False.
-
-    :param config_key: The config key to check (e.g., ["ClickNLoad", "enabled", "plugin"]).
-    :param not_found_msg: Custom message for the 404 response.
-    :return: A decorator to wrap view functions.
-    """
-    def decorator(f):
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            if not api.get_config_value(*config_key):
-                return not_found_msg, 404
-            return f(*args, **kwargs)
-        return decorated_function
-    return decorator
-
-
-def is_loopback_request(request=flask.request, check_source=True):
+def is_loopback_request(request: flask.Request = flask.request, check_source: bool = True) -> bool:
     if check_source:
         if any(
             request.headers.get(header)
@@ -75,12 +58,12 @@ def is_loopback_request(request=flask.request, check_source=True):
     return is_loopback_address(get_client_ip(request, ignore_proxyfix=True))
 
 
-def get_client_ip(request=flask.request, ignore_proxyfix=False):
+def get_client_ip(request: flask.Request = flask.request, ignore_proxyfix: bool = False) -> str:
     remote_addr = request.remote_addr or "unknown"
 
     if ignore_proxyfix:
         # Return the TCP peer address before any trusted-proxy middleware rewrites it.
-        proxy_fix_original = request.environ.get("werkzeug.proxy_fix.orig", {})
+        proxy_fix_original: dict[str, str] = request.environ.get("werkzeug.proxy_fix.orig", {})
         return proxy_fix_original.get("REMOTE_ADDR", remote_addr)
 
     # Return the peer address resolved by the configured trusted-proxy middleware.

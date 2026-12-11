@@ -174,6 +174,19 @@ def test_successful_login_forgets_earlier_failures(app, anonymous_client, user):
     assert anonymous_client.post("/login", data=user).status_code == 302
 
 
+def test_login_of_another_user_keeps_the_failures(app, pyload_core, anonymous_client, user):
+    other_user = {
+        "username": pyload_core.DEFAULT_USERNAME,
+        "password": pyload_core.DEFAULT_PASSWORD,
+    }
+    fail_logins(anonymous_client, user, MAX_FAILURES - 1)
+    assert app.test_client().post("/login", data=other_user).status_code == 302
+
+    fail_logins(anonymous_client, user, 1)
+
+    assert anonymous_client.post("/login", data=user).status_code == 429
+
+
 def test_failed_logins_of_another_address_do_not_count(anonymous_client, user):
     for _ in range(MAX_FAILURES):
         anonymous_client.post(
@@ -193,6 +206,29 @@ def test_basic_auth_is_refused_after_too_many_failures(anonymous_client, user, p
 
     assert response.status_code == 429
     assert 0 < int(response.headers["Retry-After"]) <= WINDOW_SECONDS
+
+
+def test_api_documentation_asks_a_visitor_for_basic_auth(anonymous_client):
+    response = anonymous_client.get("/api/openapi.json")
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"].startswith("Basic")
+
+
+def test_api_documentation_is_shown_to_a_signed_in_admin(user_client):
+    assert user_client.get("/api/openapi.json").status_code == 200
+
+
+def test_api_documentation_is_refused_to_a_signed_in_user(list_only_client):
+    assert list_only_client.get("/api/openapi.json").status_code == 403
+
+
+def test_api_documentation_is_refused_to_basic_auth_of_a_user(
+    list_only_client, anonymous_client
+):
+    credentials = basic_auth("nova_list_only", "nova_list_only_password")
+
+    assert anonymous_client.get("/api/openapi.json", headers=credentials).status_code == 403
 
 
 def test_failed_basic_auth_counts_for_the_login_page(anonymous_client, user):

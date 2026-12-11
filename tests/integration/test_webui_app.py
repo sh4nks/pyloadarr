@@ -3,15 +3,29 @@
 import logging
 import os
 import stat
+from base64 import standard_b64encode
 
 import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from werkzeug.test import Client
 
 from pyload.core.api import Perms, Role
+from pyload.core.datatypes.enums import Destination
 from pyload.webui.app.config import RESTART_ONLY_WEBUI_OPTIONS, stored_secret_key
 
 CLICK_N_LOAD_URL = "http://localhost:9666"
 RESTART_HINT = "Takes effect after a restart."
+
+
+def encrypted_for_click_n_load(text):
+    key = b"0123456789abcdef"
+    plain = text.encode()
+    encryptor = Cipher(algorithms.AES(key), modes.CBC(key)).encryptor()
+    crypted = encryptor.update(plain + b"\x00" * (16 - len(plain) % 16))
+    return {
+        "jk": f"function f() {{ return '{key.hex()}'; }}",
+        "crypted": standard_b64encode(crypted).decode(),
+    }
 
 
 @pytest.fixture
@@ -158,6 +172,34 @@ def test_csrf_error_for_a_json_request_is_json(app, user_client, monkeypatch):
     assert response.get_json() == {"error": "CSRF token is invalid"}
 
 
+def test_csrf_error_of_a_signed_in_user_is_a_bad_request(app, user_client, monkeypatch):
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
+
+    response = user_client.post("/fragments/server/resume", headers={"HX-Request": "true"})
+
+    assert response.status_code == 400
+
+
+def test_csrf_error_after_the_session_ended_sends_htmx_to_the_login(app, monkeypatch):
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
+
+    response = app.test_client().post(
+        "/fragments/server/resume", headers={"HX-Request": "true"}
+    )
+
+    assert response.status_code == 401
+    assert response.headers["HX-Redirect"] == "/login"
+
+
+def test_csrf_error_after_the_session_ended_redirects_to_the_login(app, monkeypatch):
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
+
+    response = app.test_client().post("/logout")
+
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/login"
+
+
 def test_download_of_a_file_with_a_percent_sign_in_its_name(
     user_client, storage_folder
 ):
@@ -175,6 +217,18 @@ def test_download_stays_inside_the_download_folder(user_client, storage_folder):
 
     assert user_client.get("/files/get/../outside.txt").status_code == 404
     assert user_client.get("/files/get/%2E%2E/outside.txt").status_code == 404
+
+
+def test_download_does_not_follow_a_link_out_of_the_download_folder(
+    user_client, storage_folder, tmp_path_factory
+):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "secret.txt").write_text("secret")
+    (storage_folder / "link.txt").symlink_to(outside / "secret.txt")
+    (storage_folder / "escape").symlink_to(outside, target_is_directory=True)
+
+    assert user_client.get("/files/get/link.txt").status_code == 404
+    assert user_client.get("/files/get/escape/secret.txt").status_code == 404
 
 
 def test_robots_txt_is_plain_text(client):
@@ -229,6 +283,112 @@ def test_flashgot_adds_the_package(pyload_core, client, click_n_load, monkeypatc
     assert added[0][:2] == ("holiday", ["http://example.com/a", "http://example.com/b"])
 
 
+def test_click_n_load_answers_a_preflight_request_without_adding_anything(
+    pyload_core, client, click_n_load, monkeypatch
+):
+    added = []
+    monkeypatch.setattr(
+        pyload_core.api, "add_package", lambda *args: added.append(args)
+    )
+
+    response = client.options(
+        f"{CLICK_N_LOAD_URL}/flash/add", data={"package": "holiday", "urls": "http://example.com/a"}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Methods"] == "OPTIONS, GET, POST"
+    assert added == []
+
+
+def test_flashgot_reads_urls_from_lines_ending_in_crlf(
+    pyload_core, client, click_n_load, monkeypatch
+):
+    added = []
+    monkeypatch.setattr(
+        pyload_core.api, "add_package", lambda *args: added.append(args)
+    )
+
+    client.post(
+        f"{CLICK_N_LOAD_URL}/flashgot",
+        data={"package": "holiday", "urls": "http://example.com/a\r\nhttp://example.com/b\r\n"},
+        headers={"Referer": f"{CLICK_N_LOAD_URL}/flashgot"},
+    )
+
+    assert added[0][1] == ["http://example.com/a", "http://example.com/b"]
+
+
+def test_flashgot_does_not_start_the_package_when_autostart_is_not_a_number(
+    pyload_core, client, click_n_load, monkeypatch
+):
+    added = []
+    monkeypatch.setattr(
+        pyload_core.api, "add_package", lambda *args: added.append(args)
+    )
+
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flashgot",
+        data={"package": "holiday", "urls": "http://example.com/a", "autostart": "yes"},
+        headers={"Referer": f"{CLICK_N_LOAD_URL}/flashgot"},
+    )
+
+    assert response.status_code == 200
+    assert added[0][2] == Destination.COLLECTOR
+
+
+def test_click_n_load_keeps_percent_encoded_urls(
+    pyload_core, client, click_n_load, monkeypatch
+):
+    added = []
+    monkeypatch.setattr(
+        pyload_core.api, "add_package", lambda *args: added.append(args)
+    )
+    urls = ["http://example.com/file%20name.zip", "http://example.com/a%2Bb"]
+
+    client.post(
+        f"{CLICK_N_LOAD_URL}/flash/add",
+        data={"package": "holiday", "urls": "\n".join(urls)},
+    )
+
+    assert added[0][1] == urls
+
+
+def test_addcrypted2_reads_the_urls_without_blank_lines(
+    pyload_core, client, click_n_load, monkeypatch
+):
+    added = []
+    monkeypatch.setattr(
+        pyload_core.api, "add_package", lambda *args: added.append(args)
+    )
+
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flash/addcrypted2",
+        data={
+            "package": "holiday",
+            **encrypted_for_click_n_load("http://example.com/a\r\n\r\nhttp://example.com/b\r\n"),
+        },
+    )
+
+    assert response.get_data(as_text=True) == "success\r\n"
+    assert added[0][1] == ["http://example.com/a", "http://example.com/b"]
+
+
+def test_addcrypted2_does_not_add_a_package_without_urls(
+    pyload_core, client, click_n_load, monkeypatch
+):
+    added = []
+    monkeypatch.setattr(
+        pyload_core.api, "add_package", lambda *args: added.append(args)
+    )
+
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flash/addcrypted2",
+        data={"package": "holiday", **encrypted_for_click_n_load("")},
+    )
+
+    assert response.get_data(as_text=True) == "failed no urls\r\n"
+    assert added == []
+
+
 def test_addcrypted_stores_the_container(
     pyload_core, client, click_n_load, storage_folder, monkeypatch
 ):
@@ -245,6 +405,82 @@ def test_addcrypted_stores_the_container(
     assert response.get_data(as_text=True) == "success\r\n"
     assert (storage_folder / "holiday.dlc").read_text() == "abc+def"
     assert added[0][:2] == ("holiday", [str(storage_folder / "holiday.dlc")])
+
+
+def test_addcrypted_needs_a_package_name(client, click_n_load, storage_folder):
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flash/addcrypted", data={"crypted": "abc def"}
+    )
+
+    assert response.status_code == 400
+    assert list(storage_folder.iterdir()) == []
+
+
+def test_addcrypted_refuses_a_package_name_that_gives_no_file_name(
+    client, click_n_load, storage_folder
+):
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flash/addcrypted",
+        data={"package": "日本語", "crypted": "abc def"},
+    )
+
+    assert response.status_code == 400
+    assert list(storage_folder.iterdir()) == []
+
+
+def test_addcrypted_creates_the_download_folder(
+    pyload_core, client, click_n_load, storage_folder, monkeypatch
+):
+    monkeypatch.setattr(pyload_core.api, "add_package", lambda *args: 1)
+    pyload_core.config.set("general", "storage_folder", str(storage_folder / "new"))
+
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flash/addcrypted",
+        data={"package": "holiday", "crypted": "abc def"},
+    )
+
+    assert response.get_data(as_text=True) == "success\r\n"
+    assert (storage_folder / "new" / "holiday.dlc").exists()
+
+
+def test_click_n_load_sets_the_password_on_every_generated_package(
+    pyload_core, client, click_n_load, monkeypatch
+):
+    passwords = {}
+    monkeypatch.setattr(
+        pyload_core.api, "generate_and_add_packages", lambda *args: [7, 8]
+    )
+    monkeypatch.setattr(
+        pyload_core.api,
+        "set_package_data",
+        lambda package_id, data: passwords.update({package_id: data["password"]}),
+    )
+
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flash/add",
+        data={"urls": "http://example.com/a\nhttp://example.org/b", "passwords": "secret"},
+    )
+
+    assert response.get_data(as_text=True) == "success\r\n"
+    assert passwords == {7: "secret", 8: "secret"}
+
+
+@pytest.mark.parametrize(
+    "url, supported",
+    [
+        ("https://mega.nz/file/abcdefgh#ijklmnopqrstuvwxyz", "true"),
+        ("http://example.com/file.bin", "false"),
+    ],
+)
+def test_click_n_load_tells_whether_a_plugin_handles_the_url(
+    client, click_n_load, url, supported
+):
+    response = client.post(
+        f"{CLICK_N_LOAD_URL}/flash/checkSupportForUrl", data={"url": url}
+    )
+
+    assert response.status_code == 200
+    assert response.get_data(as_text=True) == supported
 
 
 def test_app_is_served_under_the_path_prefix_only(app_under_path_prefix):
