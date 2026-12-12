@@ -366,6 +366,21 @@ def test_service_leaves_the_running_downloads_of_a_package(folders, addon):
     ]
 
 
+def test_service_says_why_it_leaves_an_unfinished_package_with_archives(folders, addon):
+    links = ["Show.S01E01.mkv", "Show.S01E02.part1.rar"]
+    pypack = downloading(folders, "Show.S01", ["Show.S01E01.mkv"], links, done=links[:1])
+    addon.pyload.files = SimpleNamespace(get_package={7: pypack}.get)
+
+    addon.file_finished(finished(pypack, "Show.S01E01.mkv"))
+    assert addon.pyload.log.info.call_args_list == []
+
+    addon.move_package(7)
+    assert tree(folders) == ["downloads/Show.S01/Show.S01E01.mkv"]
+    assert [call.args[1] for call in addon.pyload.log.info.call_args_list] == [
+        "Nothing moved, the archives are extracted once the package is finished: Show.S01"
+    ]
+
+
 def reported_errors(addon):
     return [call.args[1] for call in addon.pyload.log.error.call_args_list]
 

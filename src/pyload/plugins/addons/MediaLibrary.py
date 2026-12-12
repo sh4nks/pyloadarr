@@ -246,6 +246,13 @@ class MediaLibrary(BaseAddon):
             if episode is None and not downloading:
                 complete = True
             elif any(is_archive(link["name"]) for link in links.values()):
+                if episode is None:
+                    self.log_info(
+                        self._(
+                            "Nothing moved, the archives are extracted "
+                            "once the package is finished: {}"
+                        ).format(pypack.name)
+                    )
                 return
             else:
                 #: Which video of a movie is the main one shows once all of them are there
