@@ -21,6 +21,17 @@ document.body.addEventListener("input", (event) => {
     item.hidden = !item.dataset.menuItem.toLowerCase().includes(query);
     visibleCount += item.hidden ? 0 : 1;
   });
+  menu.querySelectorAll("[data-menu-group]").forEach((group) => {
+    const hasMatch = group.querySelector("[data-menu-item]:not([hidden])") !== null;
+    group.hidden = !hasMatch;
+    if (query) {
+      group.dataset.openBeforeSearch ??= group.open;
+      group.open = hasMatch;
+    } else if (group.dataset.openBeforeSearch) {
+      group.open = group.dataset.openBeforeSearch === "true";
+      delete group.dataset.openBeforeSearch;
+    }
+  });
   menu.querySelector("[data-menu-empty]").hidden = visibleCount > 0;
 });
 

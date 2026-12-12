@@ -862,6 +862,28 @@ input.page-search {
   overflow-y: auto;
 }
 
+.section-group summary {
+  padding: 0.4rem 0.7rem;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.section-group summary:hover {
+  background: var(--surface-muted);
+}
+
+.section-group-count {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.section-group-items {
+  display: grid;
+  gap: 0.15rem;
+  padding-left: 0.7rem;
+}
+
 .section-menu-item {
   padding: 0.4rem 0.7rem;
   border: 0;

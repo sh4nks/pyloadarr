@@ -3,15 +3,11 @@
 {% block title %}{{ _('Settings') }} - {{ super() }}{% endblock %}
 
 {% block content %}
-{% macro section_menu(category, sections, label) %}
-<nav class="section-menu" aria-label="{{ label }}" data-menu>
-  {% for section, description in sections %}
-  <button type="button" class="section-menu-item" data-menu-item="{{ section }} {{ description }}"
-    {% if loop.first and category == 'core' %}aria-current="true"{% endif %}
-    hx-get="{{ url_for('settings_fragments.config_section', category=category, section=section) }}"
-    hx-target="#config-pane" hx-swap="innerHTML">{{ _(description) if category == 'core' else section }}</button>
-  {% endfor %}
-</nav>
+{% macro menu_item(category, section, description, current=false) %}
+<button type="button" class="section-menu-item" data-menu-item="{{ section }} {{ description }}"
+  {% if current %}aria-current="true"{% endif %}
+  hx-get="{{ url_for('settings_fragments.config_section', category=category, section=section) }}"
+  hx-target="#config-pane" hx-swap="innerHTML">{{ _(description) if category == 'core' else section }}</button>
 {% endmacro %}
 
 {% set tabs = [('general', _('General'), perms.SETTINGS), ('plugins', _('Plugins'), perms.SETTINGS), ('accounts', _('Accounts'), perms.ACCOUNTS), ('users', _('Users'), user.is_admin)] %}
@@ -40,7 +36,11 @@
 
 {% if tab == 'general' %}
 <div class="settings-columns">
-  {{ section_menu('core', conf.general, _('General')) }}
+  <nav class="section-menu" aria-label="{{ _('General') }}" data-menu>
+    {% for section, description in conf.general %}
+    {{ menu_item('core', section, description, loop.first) }}
+    {% endfor %}
+  </nav>
   <div id="config-pane" class="card"
     hx-get="{{ url_for('settings_fragments.config_section', category='core', section=conf.general[0][0]) }}"
     hx-trigger="load"></div>
@@ -52,7 +52,18 @@
     <input type="search" id="plugin-search" placeholder="{{ _('Name of plugin') }}" aria-label="{{ _('Name of plugin') }}"
       autocomplete="off" autofocus data-menu-filter="#plugin-menu">
     <div id="plugin-menu">
-      {{ section_menu('plugin', conf.plugin, _('Plugins')) }}
+      <nav class="section-menu" aria-label="{{ _('Plugins') }}" data-menu>
+        {% for label, sections in conf.plugin %}
+        <details class="section-group" data-menu-group {% if loop.first %}open{% endif %}>
+          <summary>{{ label }} <span class="section-group-count">{{ sections|length }}</span></summary>
+          <div class="section-group-items">
+            {% for section, description in sections %}
+            {{ menu_item('plugin', section, description) }}
+            {% endfor %}
+          </div>
+        </details>
+        {% endfor %}
+      </nav>
       <p class="hint" data-menu-empty hidden>{{ _('No results found') }}</p>
     </div>
   </div>

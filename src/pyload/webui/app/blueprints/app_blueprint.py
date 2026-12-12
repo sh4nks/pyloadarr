@@ -196,6 +196,33 @@ def get_file(path: str) -> ResponseReturnValue:
     return flask.send_from_directory(storage_folder, path, as_attachment=True)
 
 
+def grouped_by_plugin_type(
+    sections: list[tuple[str, str]],
+) -> list[tuple[str, list[tuple[str, str]]]]:
+    plugins = api.pyload.plugin_manager.plugins
+    types = {
+        "addon": _("Addons"),
+        "downloader": _("Downloaders"),
+        "decrypter": _("Decrypters"),
+        "container": _("Containers"),
+        "account": _("Accounts"),
+        "anticaptcha": _("Captcha services"),
+        "extractor": _("Extractors"),
+    }
+    other = _("Other")
+    groups: dict[str, list[tuple[str, str]]] = {
+        label: [] for label in [*types.values(), other]
+    }
+    for name, description in sections:
+        #: plugins of one name share a section, which is listed with the first type
+        label = next(
+            (label for kind, label in types.items() if name in plugins[kind]), other
+        )
+        groups[label].append((name, description))
+
+    return [(label, entries) for label, entries in groups.items() if entries]
+
+
 @bp.route("/settings", endpoint="settings")
 @login_required("SETTINGS")
 def settings() -> ResponseReturnValue:
@@ -205,7 +232,10 @@ def settings() -> ResponseReturnValue:
     conf_menu = [(entry, conf[entry].description) for entry in sorted(conf)]
     plugin_menu = [(entry, plugin[entry].description) for entry in sorted(plugin)]
 
-    return render_template("settings.html", conf={"plugin": plugin_menu, "general": conf_menu})
+    return render_template(
+        "settings.html",
+        conf={"plugin": grouped_by_plugin_type(plugin_menu), "general": conf_menu},
+    )
 
 
 @bp.route("/account", endpoint="account")

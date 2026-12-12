@@ -520,25 +520,63 @@ def test_dragging_a_link_reorders_it_inside_its_package(
 def test_plugin_filter_narrows_the_menu(signed_in_page, live_server):
     page = signed_in_page
     page.goto(f"{live_server}/settings?tab=plugins")
-    items = page.locator("#plugin-menu [data-menu-item]")
     shown = page.locator("#plugin-menu [data-menu-item]:visible")
+    shown_groups = page.locator("#plugin-menu [data-menu-group]:visible > summary")
+    open_groups = page.locator("#plugin-menu [data-menu-group][open]:visible > summary")
     empty_note = page.locator("#plugin-menu [data-menu-empty]")
-    all_count = items.count()
+    group_count = shown_groups.count()
+    addon_count = shown.count()
+    expect(open_groups).to_have_text([re.compile("Addons")])
 
     page.fill("#plugin-search", "  megaco  ")
-    expect(shown).not_to_have_count(all_count)
-    for name in shown.all_inner_texts():
-        assert "megaco" in name.lower()
-    assert shown.count() >= 1
+    expect(shown).to_have_text(["MegaCoNz", "MegaCoNzFolder"])
+    expect(shown_groups).to_have_text([re.compile("Downloaders"), re.compile("Decrypters")])
+    expect(open_groups).to_have_count(2)
     expect(empty_note).to_be_hidden()
+
+    page.fill("#plugin-search", "megaconzf")
+    expect(shown).to_have_text(["MegaCoNzFolder"])
+    expect(shown_groups).to_have_text([re.compile("Decrypters")])
 
     page.fill("#plugin-search", "no such plugin anywhere")
     expect(shown).to_have_count(0)
+    expect(shown_groups).to_have_count(0)
     expect(empty_note).to_be_visible()
 
     page.fill("#plugin-search", "")
-    expect(shown).to_have_count(all_count)
+    expect(shown_groups).to_have_count(group_count)
+    expect(open_groups).to_have_text([re.compile("Addons")])
+    expect(shown).to_have_count(addon_count)
     expect(empty_note).to_be_hidden()
+
+
+def test_search_leaves_a_group_as_the_user_had_it(signed_in_page, live_server):
+    page = signed_in_page
+    page.goto(f"{live_server}/settings?tab=plugins")
+    open_groups = page.locator("#plugin-menu [data-menu-group][open]:visible > summary")
+    page.locator("#plugin-menu summary", has_text="Addons").click()
+    page.locator("#plugin-menu summary", has_text="Extractors").click()
+    expect(open_groups).to_have_text([re.compile("Extractors")])
+
+    page.fill("#plugin-search", "medialib")
+    expect(open_groups).to_have_text([re.compile("Addons")])
+    page.fill("#plugin-search", "")
+
+    expect(open_groups).to_have_text([re.compile("Extractors")])
+
+
+def test_section_of_a_closed_group_is_opened_from_the_menu(signed_in_page, live_server):
+    page = signed_in_page
+    page.goto(f"{live_server}/settings?tab=plugins")
+    group = page.locator("#plugin-menu [data-menu-group]", has=page.locator("summary", has_text="Extractors"))
+    item = group.locator("[data-menu-item]", has_text="UnRar")
+    expect(item).to_be_hidden()
+
+    group.locator("summary").click()
+    item.click()
+
+    expect(item).to_have_attribute("aria-current", "true")
+    expect(page.locator("#config-form h2")).to_have_text("UnRar")
 
 
 def test_clicked_menu_section_becomes_the_current_one(signed_in_page, live_server):

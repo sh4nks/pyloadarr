@@ -130,6 +130,78 @@ def test_plugins_tab_lists_plugin_sections(user_client, pyload_core):
     assert f'hx-get="/fragments/settings/plugin/{plugin}"' in html
 
 
+def plugin_menu_groups(html):
+    groups = {}
+    for group in re.findall(r"<details.*?</details>", html, re.S):
+        label, count = re.search(
+            r'<summary>(.*?) <span class="section-group-count">(\d+)</span>', group
+        ).groups()
+        groups[label] = re.findall(r'hx-get="/fragments/settings/plugin/([^"]+)"', group)
+        assert int(count) == len(groups[label])
+    return groups
+
+
+def test_plugins_tab_groups_the_sections_by_type(user_client, pyload_core):
+    html = user_client.get("/settings?tab=plugins").get_data(as_text=True)
+    groups = plugin_menu_groups(html)
+    listed = [name for names in groups.values() for name in names]
+
+    assert list(groups) == [
+        "Addons",
+        "Downloaders",
+        "Decrypters",
+        "Containers",
+        "Accounts",
+        "Captcha services",
+        "Extractors",
+    ]
+    assert sorted(listed) == sorted(pyload_core.api.get_plugin_config_dict())
+    assert "MediaLibrary" in groups["Addons"]
+    assert "MegaCoNz" in groups["Downloaders"]
+    assert "MegaCoNzFolder" in groups["Decrypters"]
+    assert all(names == sorted(names) for names in groups.values())
+
+
+def test_plugins_tab_opens_the_addons_only(user_client):
+    html = user_client.get("/settings?tab=plugins").get_data(as_text=True)
+
+    opened = re.findall(r"<details[^>]*\bopen\b[^>]*>\s*<summary>(\w+)", html)
+
+    assert opened == ["Addons"]
+
+
+def test_section_of_two_plugin_types_is_listed_with_the_first(user_client, pyload_core):
+    plugins = pyload_core.plugin_manager.plugins
+    addon_and_downloader = set(plugins["addon"]) & set(plugins["downloader"])
+    downloader_and_account = set(plugins["downloader"]) & set(plugins["account"])
+
+    html = user_client.get("/settings?tab=plugins").get_data(as_text=True)
+    groups = plugin_menu_groups(html)
+
+    assert addon_and_downloader and downloader_and_account
+    assert addon_and_downloader <= set(groups["Addons"])
+    assert not addon_and_downloader & set(groups["Downloaders"])
+    assert downloader_and_account <= set(groups["Downloaders"])
+    assert not downloader_and_account & set(groups["Accounts"])
+    assert groups["Accounts"]
+
+
+def test_section_without_a_plugin_is_listed_as_other(
+    user_client, pyload_core, monkeypatch
+):
+    sections = pyload_core.api.get_plugin_config()
+    leftover = SimpleNamespace(description="")
+    monkeypatch.setattr(
+        pyload_core.api, "get_plugin_config", lambda: {**sections, "NovaLeftover": leftover}
+    )
+
+    html = user_client.get("/settings?tab=plugins").get_data(as_text=True)
+    groups = plugin_menu_groups(html)
+
+    assert list(groups)[-1] == "Other"
+    assert groups["Other"] == ["NovaLeftover"]
+
+
 def test_config_section_renders_controls_by_type(user_client):
     download = user_client.get("/fragments/settings/core/download").get_data(
         as_text=True
