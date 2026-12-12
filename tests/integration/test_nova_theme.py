@@ -1215,6 +1215,176 @@ def test_file_actions(user_client, pyload_core, monkeypatch, package_id):
     assert calls == [([second],)]
 
 
+def _link_status(pyload_core, link_id):
+    return pyload_core.api.get_file_data(link_id).status
+
+
+def _checked_links(html):
+    return [
+        int(link_id)
+        for link_id in re.findall(r'name="selected_links" value="(\d+)"[^>]*checked', html)
+    ]
+
+
+@pytest.mark.parametrize("destination", ["collector", "queue"])
+def test_link_is_skipped_and_turned_on_again(
+    user_client, pyload_core, package_id, destination
+):
+    if destination == "queue":
+        user_client.post(f"{COLLECTOR}/{package_id}/move")
+    packages = f"/fragments/packages/{destination}"
+    first, second, _ = _link_ids(pyload_core, package_id)
+
+    skipped = user_client.post(
+        f"{packages}/files/{first}/skip", data={"expanded": package_id}
+    ).get_data(as_text=True)
+
+    assert _link_status(pyload_core, first) == 4
+    assert _link_status(pyload_core, second) != 4
+    assert f'id="file-skip-{first}"' not in skipped
+    assert f'id="file-restart-{first}"' in skipped
+    assert f'id="file-skip-{second}"' in skipped
+
+    restarted = user_client.post(
+        f"{packages}/files/{first}/restart", data={"expanded": package_id}
+    ).get_data(as_text=True)
+
+    assert _link_status(pyload_core, first) != 4
+    assert f'id="file-skip-{first}"' in restarted
+
+
+def test_skip_stops_an_active_link_first(user_client, pyload_core, package_id):
+    link_id = _link_ids(pyload_core, package_id)[0]
+    pyfile = pyload_core.files.get_file(link_id)
+    pyfile.set_status("downloading")
+    status_at_abort = []
+    pyfile.abort_download = lambda: status_at_abort.append(pyfile.status)
+
+    user_client.post(f"{COLLECTOR}/files/{link_id}/skip")
+    pyfile.release()
+
+    assert status_at_abort == [12]
+    assert _link_status(pyload_core, link_id) == 4
+
+
+def test_finished_link_is_not_skipped(user_client, pyload_core, package_id):
+    link_id = _link_ids(pyload_core, package_id)[0]
+    pyfile = pyload_core.files.get_file(link_id)
+    pyfile.set_status("finished")
+    pyfile.release()
+
+    html = user_client.post(
+        f"{COLLECTOR}/files/{link_id}/skip", data={"expanded": package_id}
+    ).get_data(as_text=True)
+
+    assert f'id="file-skip-{link_id}"' not in html
+    assert _link_status(pyload_core, link_id) == 0
+
+
+def test_selected_links_of_a_package_are_skipped_at_once(
+    user_client, pyload_core, add_collector_package
+):
+    package_id = add_collector_package()
+    other_package = add_collector_package("nova other")
+    first, second, third = _link_ids(pyload_core, package_id)
+    foreign = _link_ids(pyload_core, other_package)[0]
+
+    response = user_client.post(
+        f"{COLLECTOR}/{package_id}/links/skip",
+        data={"expanded": package_id, "selected_links": [third, first, foreign]},
+    )
+
+    skipped = [
+        _link_status(pyload_core, link_id) == 4
+        for link_id in (first, second, third, foreign)
+    ]
+    assert skipped == [True, False, True, False]
+    assert json.loads(response.headers["HX-Trigger"])["showToast"]["message"] == "Skipped"
+    assert _checked_links(response.get_data(as_text=True)) == []
+
+
+def test_selected_links_are_restarted_with_one_call(
+    user_client, pyload_core, monkeypatch, package_id
+):
+    first, second, third = _link_ids(pyload_core, package_id)
+    calls = _record_calls(monkeypatch, pyload_core.api, "restart_files")
+
+    user_client.post(
+        f"{COLLECTOR}/{package_id}/links/restart", data={"selected_links": [second, first]}
+    )
+
+    assert calls == [([first, second],)]
+
+
+def test_selected_links_are_deleted_after_their_downloads_are_stopped(
+    user_client, pyload_core, monkeypatch, package_id
+):
+    first, second, third = _link_ids(pyload_core, package_id)
+    api = Mock()
+    monkeypatch.setattr(pyload_core.api, "stop_downloads", api.stop_downloads)
+    monkeypatch.setattr(pyload_core.api, "delete_files", api.delete_files)
+
+    user_client.post(
+        f"{COLLECTOR}/{package_id}/links/delete", data={"selected_links": [first, third]}
+    )
+
+    assert api.mock_calls == [
+        call.stop_downloads([first, third]),
+        call.delete_files([first, third]),
+    ]
+
+
+def test_link_action_without_selection_only_gives_a_hint(
+    user_client, pyload_core, monkeypatch, package_id
+):
+    calls = _record_calls(monkeypatch, pyload_core.api, "skip_files")
+
+    response = user_client.post(f"{COLLECTOR}/{package_id}/links/skip")
+
+    toast = json.loads(response.headers["HX-Trigger"])["showToast"]
+    assert toast["message"] == "Select at least one link first."
+    assert calls == []
+    assert user_client.post(f"{COLLECTOR}/{package_id}/links/explode").status_code == 404
+
+
+def test_refresh_keeps_the_selected_links(user_client, pyload_core, package_id):
+    first, second, third = _link_ids(pyload_core, package_id)
+
+    some = user_client.get(
+        COLLECTOR, query_string={"expanded": package_id, "selected_links": [second]}
+    ).get_data(as_text=True)
+    every = user_client.get(
+        COLLECTOR,
+        query_string={"expanded": package_id, "selected_links": [first, second, third]},
+    ).get_data(as_text=True)
+
+    assert _checked_links(some) == [second]
+    assert not re.search(r"data-select-links\s+checked", some)
+    assert _checked_links(every) == [first, second, third]
+    assert re.search(r"data-select-links\s+checked", every)
+
+
+def test_link_selection_needs_a_permission(list_only_client, pyload_core, package_id):
+    client = list_only_client
+    link_id = _link_ids(pyload_core, package_id)[0]
+
+    html = client.get(COLLECTOR, query_string={"expanded": package_id}).get_data(
+        as_text=True
+    )
+    skip_one = client.post(f"{COLLECTOR}/files/{link_id}/skip")
+    skip_selected = client.post(
+        f"{COLLECTOR}/{package_id}/links/skip", data={"selected_links": link_id}
+    )
+
+    assert f'id="file-{link_id}"' in html
+    assert 'name="selected_links"' not in html
+    assert "data-select-links" not in html
+    assert f'id="file-skip-{link_id}"' not in html
+    assert skip_one.status_code == 403
+    assert skip_selected.status_code == 403
+    assert _link_status(pyload_core, link_id) != 4
+
+
 def test_delete_stops_the_download_of_a_link_first(
     user_client, pyload_core, monkeypatch, package_id
 ):

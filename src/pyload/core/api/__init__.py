@@ -1090,6 +1090,24 @@ class Api:
             file_ids = [file_ids]
         self.pyload.files.restart_files(file_ids)
 
+    @permission(Perms.MODIFY)
+    @post
+    def skip_files(self, file_ids: list[int]) -> None:
+        """
+        Marks files as skipped: they are not downloaded and count as done for
+        their package. A running download is stopped first, a finished file is
+        left as it is. `restart_files` queues a skipped file again.
+
+        :param file_ids: list of file ids
+        """
+        file_ids = [int(file_id) for file_id in file_ids]
+        self.stop_downloads(file_ids)
+        for pyfile in self.pyload.files.skip_files(file_ids):
+            if pyfile.package().queue:
+                self.pyload.files.check_package_finished(pyfile)
+
+        self.pyload.files.save()
+
     @legacy("restartFile")
     @permission(Perms.MODIFY)
     @post

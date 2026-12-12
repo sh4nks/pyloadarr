@@ -2807,6 +2807,41 @@
         }
       }
     },
+    "/api/skip_files": {
+      "post": {
+        "summary": "Marks files as skipped: they are not downloaded and count as done for their package. A running download is stopped first, a finished file is left as it is. `restart_files` queues a skipped file again.",
+        "description": "Marks files as skipped: they are not downloaded and count as done for their package. A running download is stopped first, a finished file is left as it is. `restart_files` queues a skipped file again.",
+        "tags": [
+          "pyLoad REST"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "list of file ids"
+                  }
+                },
+                "required": [
+                  "file_ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "No response"
+          }
+        }
+      }
+    },
     "/api/status_downloads": {
       "get": {
         "summary": "Status of all currently running downloads.",

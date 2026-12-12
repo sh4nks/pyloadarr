@@ -136,16 +136,47 @@
 
           {% set package_links = links[package.pid] %}
           {% if package_links %}
+          {% if perms.MODIFY or perms.DELETE %}
+          <div class="link-toolbar">
+            <label class="select-all">
+              <input type="checkbox" data-select-links
+                {% if package_links|map(attribute='fid')|reject('in', selected_links)|list|length == 0 %}checked{% endif %}>
+              {{ _('Select all links') }}
+            </label>
+            <span class="link-bulk-actions">
+              {% if perms.MODIFY %}
+              <button type="button" id="links-skip-{{ package.pid }}" class="button button-small"
+                hx-post="{{ url_for('fragments.links_action', destination=destination, package_id=package.pid, action='skip') }}">{{ _('Skip') }}</button>
+              <button type="button" id="links-restart-{{ package.pid }}" class="button button-small"
+                hx-post="{{ url_for('fragments.links_action', destination=destination, package_id=package.pid, action='restart') }}">{{ _('Restart') }}</button>
+              {% endif %}
+              {% if perms.DELETE %}
+              <button type="button" id="links-delete-{{ package.pid }}" class="button button-small button-danger"
+                hx-post="{{ url_for('fragments.links_action', destination=destination, package_id=package.pid, action='delete') }}"
+                hx-confirm="{{ _('Delete the selected links?') }}">{{ _('Delete') }}</button>
+              {% endif %}
+            </span>
+          </div>
+          {% endif %}
           <ol class="link-list" data-sortable>
             {% for link in package_links %}
             <li id="file-{{ link.fid }}" class="link" data-sortable-item data-order="{{ link.order }}"
               data-order-url="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='order') }}">
+              {% if perms.MODIFY or perms.DELETE %}
+              <input type="checkbox" name="selected_links" value="{{ link.fid }}" aria-label="{{ _('Select') }}: {{ link.name }}"
+                {% if link.fid in selected_links %}checked{% endif %}>
+              {% endif %}
               <span class="link-name" title="{{ link.url }}">{{ link.name }}</span>
               <span class="badge badge-{{ status_tones.get(link.status|int, 'idle') }}">{{ link.statusmsg }}</span>
               {% if link.error %}<span class="link-error">{{ link.error }}</span>{% endif %}
               <span class="link-meta">{{ link.format_size }} &middot; {{ link.plugin }}</span>
               <span class="link-actions">
                 {% if perms.MODIFY %}
+                {% if link.status|int not in (0, 4) %}
+                <button type="button" id="file-skip-{{ link.fid }}" class="button button-small"
+                  title="{{ _('Do not download this link') }}"
+                  hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='skip') }}">{{ _('Skip') }}</button>
+                {% endif %}
                 <button type="button" id="file-restart-{{ link.fid }}" class="button button-small"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='restart') }}">{{ _('Restart') }}</button>
                 {% endif %}

@@ -616,6 +616,7 @@ input.page-search {
 }
 
 .bulk-actions,
+.link-bulk-actions,
 .toolbar-end,
 .package-actions,
 .link-actions,
@@ -630,8 +631,18 @@ input.page-search {
   margin-left: auto;
 }
 
-.packages:not(:has(input[name="selected"]:checked)) .bulk-actions {
+.packages:not(:has(input[name="selected"]:checked)) .bulk-actions,
+.package-details:not(:has(input[name="selected_links"]:checked)) .link-bulk-actions {
   display: none;
+}
+
+.link-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  min-height: 2rem;
+  font-size: 0.9rem;
 }
 
 .package-list,

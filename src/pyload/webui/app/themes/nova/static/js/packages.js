@@ -1,12 +1,19 @@
 document.body.addEventListener("change", (event) => {
   const selectAll = event.target.closest("[data-select-all]");
-  if (!selectAll) {
+  if (selectAll) {
+    selectAll.form.querySelectorAll("input[name='selected']").forEach((checkbox) => {
+      checkbox.checked = selectAll.checked;
+    });
     return;
   }
 
-  selectAll.form.querySelectorAll("input[name='selected']").forEach((checkbox) => {
-    checkbox.checked = selectAll.checked;
-  });
+  const selectLinks = event.target.closest("[data-select-links]");
+  if (selectLinks) {
+    const links = selectLinks.closest(".package-details").querySelectorAll("input[name='selected_links']");
+    links.forEach((checkbox) => {
+      checkbox.checked = selectLinks.checked;
+    });
+  }
 });
 
 const drag = { item: null, list: null, nextSibling: null, orders: [] };

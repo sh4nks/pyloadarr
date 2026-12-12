@@ -284,9 +284,9 @@ def delete_packages(api: Api, package_ids: list[int], destination: str) -> None:
     api.delete_packages(package_ids)
 
 
-def delete_link(api: Api, file_id: int) -> None:
-    api.stop_downloads([file_id])
-    api.delete_files([file_id])
+def delete_links(api: Api, file_ids: list[int]) -> None:
+    api.stop_downloads(file_ids)
+    api.delete_files(file_ids)
 
 
 LIST_ACTIONS = {
@@ -329,9 +329,17 @@ SINGLE_PACKAGE_ACTIONS = {
     ),
 }
 
-FILE_ACTIONS = {
-    "restart": Action("MODIFY", lambda api, file_id: api.restart_files([file_id])),
-    "delete": Action("DELETE", delete_link),
+LINK_ACTIONS = {
+    "skip": Action(
+        "MODIFY", lambda api, file_ids: api.skip_files(file_ids), _l("Skipped")
+    ),
+    "restart": Action(
+        "MODIFY", lambda api, file_ids: api.restart_files(file_ids), _l("Restarted")
+    ),
+    "delete": Action("DELETE", delete_links, _l("Deleted")),
+}
+
+SINGLE_LINK_ACTIONS = {
     "order": Action(
         "MODIFY", lambda api, file_id: api.order_file(file_id, requested_position())
     ),
@@ -362,7 +370,9 @@ def matches(package: PackageData, search: str) -> bool:
     return needle in package.name.casefold() or needle in package.folder.casefold()
 
 
-def render_packages(destination: str, keep_selection: bool = True) -> str:
+def render_packages(
+    destination: str, keep_selection: bool = True, keep_link_selection: bool = True
+) -> str:
     load = api.get_queue if destination == "queue" else api.get_collector
     all_packages = sorted(load(), key=attrgetter("order"))
     search = requested_search()
@@ -385,14 +395,18 @@ def render_packages(destination: str, keep_selection: bool = True) -> str:
         destination=destination,
         links=links,
         selected=selected,
+        selected_links=requested_ids("selected_links") if keep_link_selection else set(),
         expanded_out_of_sight=sorted(expanded & ids_out_of_sight),
     )
 
 
 def packages_response(
-    destination: str, message: str | None = None, keep_selection: bool = True
+    destination: str,
+    message: str | None = None,
+    keep_selection: bool = True,
+    keep_link_selection: bool = True,
 ) -> ResponseReturnValue:
-    body = render_packages(destination, keep_selection)
+    body = render_packages(destination, keep_selection, keep_link_selection)
     if message is None:
         return body
     return with_events(body, showToast={"message": str(message), "level": "info"})
@@ -444,7 +458,32 @@ def package_action(destination: str, package_id: int, action: str) -> ResponseRe
 )
 @fragment("LIST")
 def file_action(destination: str, file_id: int, action: str) -> ResponseReturnValue:
-    return packages_response(destination, perform(FILE_ACTIONS, action, file_id))
+    if action in SINGLE_LINK_ACTIONS:
+        perform(SINGLE_LINK_ACTIONS, action, file_id)
+    else:
+        perform(LINK_ACTIONS, action, [file_id])
+    return packages_response(destination)
+
+
+@bp.route(
+    "/packages/<any(queue,collector):destination>/<int:package_id>/links/<action>",
+    methods=["POST"],
+    endpoint="links_action",
+)
+@fragment("LIST")
+def links_action(destination: str, package_id: int, action: str) -> ResponseReturnValue:
+    in_package = {
+        link.fid
+        for package in api.get_packages_data([package_id])
+        for link in package.links or []
+    }
+    file_ids = sorted(requested_ids("selected_links") & in_package)
+    if not file_ids:
+        permitted_action(LINK_ACTIONS, action)
+        return packages_response(destination, _("Select at least one link first."))
+
+    message = perform(LINK_ACTIONS, action, file_ids)
+    return packages_response(destination, message, keep_link_selection=False)
 
 
 def render_edit_package_form(

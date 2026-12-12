@@ -450,6 +450,37 @@ def test_select_all_checks_and_unchecks_every_package(signed_in_page, live_serve
     expect(page.locator("input[name='selected']:checked")).to_have_count(0)
 
 
+def test_selected_links_are_skipped_together(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    package_id = add_collector_package("nova-skip")
+    other_package = add_collector_package("nova-skip-other")
+    page.goto(f"{live_server}/collector")
+    page.click(f"#package-toggle-{package_id}")
+    page.click(f"#package-toggle-{other_package}")
+    details = page.locator(f"#package-details-{package_id}")
+    checked = details.locator("input[name='selected_links']:checked")
+    expect(details.locator("input[name='selected_links']")).to_have_count(3)
+    expect(details.locator(".link-bulk-actions")).to_be_hidden()
+
+    details.locator("[data-select-links]").check()
+    expect(checked).to_have_count(3)
+    expect(page.locator(f"#package-details-{other_package} input[name='selected_links']:checked")).to_have_count(0)
+    details.locator("input[name='selected_links']").nth(1).uncheck()
+    with page.expect_response(lambda response: response.url.endswith("/fragments/packages/collector") or "collector?" in response.url):
+        page.evaluate("document.body.dispatchEvent(new Event('packagesChanged'))")
+    expect(checked).to_have_count(2)
+
+    page.click(f"#links-skip-{package_id}")
+
+    expect(toast(page, "Skipped")).to_be_visible()
+    expect(details.locator(".badge", has_text="skipped")).to_have_count(2)
+    expect(checked).to_have_count(0)
+    links = sorted(pyload_core.api.get_package_data(package_id).links, key=lambda link: link.order)
+    assert [link.status == 4 for link in links] == [True, False, True]
+
+
 def test_dragging_a_package_below_another_reorders_it(
     signed_in_page, live_server, pyload_core, add_collector_package
 ):
