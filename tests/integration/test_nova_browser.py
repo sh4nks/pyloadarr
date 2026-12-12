@@ -19,6 +19,7 @@ import pytest
 from playwright.sync_api import expect
 from werkzeug.serving import make_server
 
+from pyload.core.datatypes.data import OnlineCheck, OnlineStatus
 from pyload.core.datatypes.enums import Destination
 
 BROWSER_TIME_ZONE = "Pacific/Kiritimati"
@@ -1023,3 +1024,61 @@ def test_limits_dialog_keeps_a_refused_value_open(signed_in_page, pyload_core, s
     expect(dialog.locator(".notice-error")).to_have_text("Enter 1 or more connections, or -1 for no limit.")
     expect(dialog).to_have_attribute("open", "")
     assert pyload_core.config.get("download", "chunks") == stored_limits["chunks"]
+
+
+@pytest.fixture
+def named_by_the_online_check(pyload_core, monkeypatch):
+    names = {}
+
+    def poll_results(rid):
+        statuses = {
+            url: OnlineStatus(name=name, plugin="NovaHoster", packagename="unknown", status=2, size=1)
+            for url, name in names.items()
+        }
+        return OnlineCheck(rid=-1, data=statuses)
+
+    monkeypatch.setattr(pyload_core.api, "check_online_status", lambda urls: OnlineCheck(rid=5, data={}))
+    monkeypatch.setattr(pyload_core.api, "poll_results", poll_results)
+    yield names
+    added = [package.pid for package in pyload_core.api.get_collector() if package.name.startswith("Zorblax")]
+    pyload_core.api.delete_packages(added)
+
+
+def add_package_in_the_dialog(page, name, link):
+    page.click("[data-open-dialog='add-package']")
+    dialog = page.locator("#add-package")
+    dialog.locator("#add-package-name").fill(name)
+    dialog.locator("#add-package-links").fill(link)
+    dialog.locator("input[name='destination'][value='collector']").check()
+    dialog.locator("#add-package-submit").click()
+    expect(dialog).not_to_have_attribute("open", "")
+
+
+def test_package_added_without_a_name_is_named_after_its_file(
+    signed_in_page, live_server, pyload_core, named_by_the_online_check
+):
+    page = signed_in_page
+    link = "https://host.example/file/AbCd123"
+    named_by_the_online_check[link] = "Zorblax.Station.S01E01.mkv"
+    page.goto(f"{live_server}/collector")
+
+    add_package_in_the_dialog(page, "", link)
+
+    expect(toast(page, "Package added")).to_be_visible()
+    expect(page.locator(".package-name", has_text="Zorblax.Station.S01E01")).to_be_visible()
+    (package,) = (p for p in pyload_core.api.get_collector() if p.name.startswith("Zorblax"))
+    assert (package.name, package.folder) == ("Zorblax.Station.S01E01", "Zorblax.Station.S01E01")
+
+
+def test_package_added_with_a_name_keeps_it(
+    signed_in_page, live_server, pyload_core, named_by_the_online_check
+):
+    page = signed_in_page
+    link = "https://host.example/file/AbCd123"
+    named_by_the_online_check[link] = "Other.File.mkv"
+    page.goto(f"{live_server}/collector")
+
+    add_package_in_the_dialog(page, "Zorblax typed", link)
+
+    expect(page.locator(".package-name", has_text="Zorblax typed")).to_be_visible()
+    assert [p.name for p in pyload_core.api.get_collector() if p.name.startswith("Zorblax")] == ["Zorblax typed"]

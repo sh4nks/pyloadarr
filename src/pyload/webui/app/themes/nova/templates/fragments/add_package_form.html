@@ -13,6 +13,7 @@
 
   <label for="add-package-name">{{ _('Name') }}</label>
   <input type="text" id="add-package-name" name="name" value="{{ values.get('name', '') }}" autocomplete="off">
+  <p class="hint">{{ _('Leave it empty to name the package after its first file.') }}</p>
 
   <label for="add-package-links">{{ _('Links') }}</label>
   <textarea id="add-package-links" name="links" rows="6" wrap="off" spellcheck="false">{{ values.get('links', '') }}</textarea>

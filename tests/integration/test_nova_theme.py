@@ -741,27 +741,145 @@ def test_add_package_validation_error_keeps_morphing_the_form(user_client):
     assert "HX-Reswap" not in response.headers
 
 
-@pytest.mark.parametrize(
-    "data, kept_value",
-    [
-        ({"name": "only a name", "links": ""}, "only a name"),
-        (
-            {"name": "", "links": "http://localhost/keep-me.bin"},
-            "http://localhost/keep-me.bin",
-        ),
-    ],
-)
-def test_add_package_validation_keeps_input(user_client, pyload_core, data, kept_value):
+def test_add_package_validation_keeps_input(user_client, pyload_core):
     before = len(pyload_core.api.get_queue())
 
-    response = user_client.post("/fragments/packages", data=data)
+    response = user_client.post(
+        "/fragments/packages", data={"name": "only a name", "links": ""}
+    )
     html = response.get_data(as_text=True)
 
     assert response.status_code == 200
     assert "HX-Trigger" not in response.headers
     assert 'class="notice notice-error"' in html
-    assert kept_value in html
+    assert "only a name" in html
     assert len(pyload_core.api.get_queue()) == before
+
+
+@pytest.fixture
+def online_check(pyload_core, monkeypatch):
+    from pyload.core.datatypes.data import OnlineCheck, OnlineStatus
+
+    def answer_with(names, finished=True):
+        checked = []
+
+        def check_online_status(urls):
+            checked.append(urls)
+            return OnlineCheck(rid=5, data={})
+
+        def poll_results(rid):
+            checked.append(rid)
+            statuses = {
+                url: OnlineStatus(
+                    name=name, plugin="NovaHoster", packagename="unknown", status=2, size=1
+                )
+                for url, name in names.items()
+            }
+            return OnlineCheck(rid=-1 if finished else rid, data=statuses)
+
+        monkeypatch.setattr(pyload_core.api, "check_online_status", check_online_status)
+        monkeypatch.setattr(pyload_core.api, "poll_results", poll_results)
+        return checked
+
+    return answer_with
+
+
+@pytest.fixture
+def added_package(user_client, pyload_core):
+    package_ids = []
+
+    def add(name, links):
+        known = {package.pid for package in pyload_core.api.get_collector()}
+        response = user_client.post(
+            "/fragments/packages",
+            data={"name": name, "links": links, "destination": "collector"},
+        )
+        assert "closeDialog" in json.loads(response.headers["HX-Trigger"])
+        (package,) = (
+            package
+            for package in pyload_core.api.get_collector()
+            if package.pid not in known
+        )
+        package_ids.append(package.pid)
+        return package
+
+    yield add
+    pyload_core.api.delete_packages(package_ids)
+
+
+def test_package_without_a_name_is_named_after_its_first_file(
+    online_check, added_package
+):
+    first = "https://host.example/file/AbCd123"
+    checked = online_check({first: "Zorblax.Station.S01E01.mkv"})
+
+    package = added_package("", f"{first}\nhttps://host.example/file/EfGh456")
+
+    assert package.name == "Zorblax.Station.S01E01"
+    assert package.folder == "Zorblax.Station.S01E01"
+    assert checked == [[first], 5]
+
+
+@pytest.mark.parametrize(
+    "link, answer, name",
+    [
+        ("https://host.example/files/Some_Archive.zip", {}, "Some Archive"),
+        ("https://host.example/file/AbCd123", {}, "host.example"),
+        (
+            "https://host.example/file/AbCd123",
+            {"https://host.example/file/AbCd123": "https://host.example/file/AbCd123"},
+            "host.example",
+        ),
+        (
+            "https://host.example/file/AbCd123",
+            {"https://host.example/file/AbCd123": ""},
+            "host.example",
+        ),
+    ],
+)
+def test_package_without_a_name_falls_back_to_the_url(
+    online_check, added_package, link, answer, name
+):
+    online_check(answer)
+
+    assert added_package("", link).name == name
+
+
+def test_typed_package_name_wins(online_check, added_package):
+    checked = online_check({})
+
+    package = added_package("  Typed name  ", "https://host.example/files/Some_Archive.zip")
+
+    assert package.name == "Typed name"
+    assert checked == []
+
+
+def test_online_check_without_an_answer_is_given_up(
+    online_check, added_package, monkeypatch
+):
+    from pyload.webui.app.blueprints import fragments_blueprint
+
+    clock = [100.0]
+    monkeypatch.setattr(
+        fragments_blueprint,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: clock[0],
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + 10 * seconds),
+        ),
+    )
+    checked = online_check({}, finished=False)
+
+    package = added_package("", "https://host.example/files/Some_Archive.zip")
+
+    assert package.name == "Some Archive"
+    assert len(checked) == 11
+
+
+def test_add_package_dialog_says_that_the_name_may_stay_empty(user_client):
+    html = user_client.get("/dashboard").get_data(as_text=True)
+
+    assert "Leave it empty to name the package after its first file." in html
 
 
 def _page_csrf_token(client):

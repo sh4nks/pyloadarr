@@ -10,6 +10,7 @@ STUBBED_MODULES = \
 	pyload.core.utils.format \
 	pyload.core.utils.fs \
 	pyload.core.utils.misc \
+	pyload.core.utils.old.packagetools \
 	pyload.core.utils.web.check
 
 help:

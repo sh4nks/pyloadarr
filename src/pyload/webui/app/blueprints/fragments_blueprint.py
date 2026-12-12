@@ -1,5 +1,6 @@
 import os
 import secrets
+import time
 from collections.abc import Callable, Mapping, Sequence
 from logging import getLogger
 from operator import attrgetter
@@ -19,7 +20,7 @@ from pyload.core.datatypes.enums import Destination
 from pyload.core.datatypes.exceptions import PackageDoesNotExists
 from pyload.core.utils import fs
 
-from .. import file_browser
+from .. import file_browser, package_names
 from ..auth import current_user
 from ..extensions import api
 from ..helpers import download_limits, render_template
@@ -182,6 +183,20 @@ def save_container(file: FileStorage, filename: str) -> str:
     return file_path
 
 
+def checked_file_name(link: str) -> str:
+    #: Many URLs carry no file name, the hoster's online check knows it
+    names = {}
+    result_id = api.check_online_status([link]).rid
+    give_up = time.monotonic() + 10
+    while result_id != -1 and time.monotonic() < give_up:
+        time.sleep(0.1)
+        check = api.poll_results(result_id)
+        names.update({url: status.name for url, status in check.data.items()})
+        result_id = check.rid
+
+    return names.get(link) or link
+
+
 @bp.route("/packages", methods=["POST"], endpoint="add_package")
 @fragment("ADD")
 def add_package() -> ResponseReturnValue:
@@ -198,8 +213,6 @@ def add_package() -> ResponseReturnValue:
     errors = []
     if not links and not container_name:
         errors.append(_("Add at least one link or a container file."))
-    if not name and not container_name:
-        errors.append(_("Enter a package name."))
     if errors:
         return render_template(
             "fragments/add_package_form.html", errors=errors, values=form
@@ -208,6 +221,7 @@ def add_package() -> ResponseReturnValue:
     if container and container_name:
         name = name or container_name
         links.insert(0, save_container(container, container_name))
+    name = name or package_names.name_for(checked_file_name(links[0]))
 
     package_id = api.add_package(name, links, destination)
     if password:
