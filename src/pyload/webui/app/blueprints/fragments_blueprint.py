@@ -1,7 +1,7 @@
 import os
 import secrets
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from logging import getLogger
 from operator import attrgetter
 from typing import Any, NamedTuple
@@ -408,7 +408,9 @@ def matches(package: PackageData, search: str) -> bool:
 
 
 def render_packages(
-    destination: str, keep_selection: bool = True, keep_link_selection: bool = True
+    destination: str,
+    keep_selection: bool = True,
+    deselected_links: Set[int] = frozenset(),
 ) -> str:
     load = api.get_queue if destination == "queue" else api.get_collector
     all_packages = sorted(load(), key=attrgetter("order"))
@@ -432,7 +434,7 @@ def render_packages(
         destination=destination,
         links=links,
         selected=selected,
-        selected_links=requested_ids("selected_links") if keep_link_selection else set(),
+        selected_links=requested_ids("selected_links") - deselected_links,
         expanded_out_of_sight=sorted(expanded & ids_out_of_sight),
     )
 
@@ -441,9 +443,9 @@ def packages_response(
     destination: str,
     message: str | None = None,
     keep_selection: bool = True,
-    keep_link_selection: bool = True,
+    deselected_links: Set[int] = frozenset(),
 ) -> ResponseReturnValue:
-    body = render_packages(destination, keep_selection, keep_link_selection)
+    body = render_packages(destination, keep_selection, deselected_links)
     if message is None:
         return body
     return with_events(body, showToast={"message": str(message), "level": "info"})
@@ -520,7 +522,7 @@ def links_action(destination: str, package_id: int, action: str) -> ResponseRetu
         return packages_response(destination, _("Select at least one link first."))
 
     message = perform(LINK_ACTIONS, action, file_ids)
-    return packages_response(destination, message, keep_link_selection=False)
+    return packages_response(destination, message, deselected_links=in_package)
 
 
 def render_edit_package_form(

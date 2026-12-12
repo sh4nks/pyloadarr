@@ -1547,6 +1547,25 @@ def test_selected_links_of_a_package_are_skipped_at_once(
     assert _checked_links(response.get_data(as_text=True)) == []
 
 
+def test_links_selected_in_another_package_stay_selected(
+    user_client, pyload_core, add_collector_package
+):
+    package_id = add_collector_package()
+    other_package = add_collector_package("nova other")
+    first = _link_ids(pyload_core, package_id)[0]
+    foreign = _link_ids(pyload_core, other_package)[:2]
+
+    response = user_client.post(
+        f"{COLLECTOR}/{package_id}/links/skip",
+        data={
+            "expanded": [package_id, other_package],
+            "selected_links": [first, *foreign],
+        },
+    )
+
+    assert _checked_links(response.get_data(as_text=True)) == foreign
+
+
 def test_selected_links_are_restarted_with_one_call(
     user_client, pyload_core, monkeypatch, package_id
 ):
