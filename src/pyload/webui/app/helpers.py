@@ -52,14 +52,7 @@ def has_service(service_name: str) -> bool:
 def pause_reason(status: ServerStatus) -> str | None:
     if not status.pause:
         return None if status.download else "time"
-    try:
-        space_left = api.free_space() >> 20
-    except OSError:
-        #: the download folder is missing
-        return "user"
-    if space_left < api.get_config_value("general", "min_free_space"):
-        return "space"
-    return "user"
+    return "space" if api.pyload.thread_manager.paused_by_free_space else "user"
 
 
 def running_downloads() -> int:

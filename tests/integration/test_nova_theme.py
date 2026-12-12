@@ -377,13 +377,25 @@ def _queue_state(html):
 def test_status_says_that_free_space_paused_the_queue(
     user_client, pyload_core, monkeypatch
 ):
-    monkeypatch.setattr(pyload_core.thread_manager, "pause", True)
-    monkeypatch.setattr(pyload_core.api, "free_space", lambda: 0)
+    manager = pyload_core.thread_manager
+    monkeypatch.setattr(manager, "pause", True)
+    monkeypatch.setattr(manager, "paused_by_free_space", True)
 
     html = user_client.get("/fragments/status").get_data(as_text=True)
 
     assert _queue_state(html) == "Paused: not enough free space"
     assert 'id="server-resume"' in html
+
+
+def test_status_does_not_blame_the_free_space_for_a_pause_by_hand(
+    user_client, pyload_core, monkeypatch
+):
+    monkeypatch.setattr(pyload_core.thread_manager, "pause", True)
+    monkeypatch.setattr(pyload_core.api, "free_space", lambda: 0)
+
+    html = user_client.get("/fragments/status").get_data(as_text=True)
+
+    assert _queue_state(html) == "Paused"
 
 
 def test_status_says_that_the_download_time_paused_the_queue(

@@ -56,6 +56,16 @@ class ThreadManager:
         for i in range(self.pyload.config.get("download", "max_downloads")):
             self.create_download_thread()
 
+    @property
+    def pause(self):
+        return self._pause
+
+    @pause.setter
+    def pause(self, pause):
+        self._pause = pause
+        #: assign_job sets it after it paused because the disk is full
+        self.paused_by_free_space = False
+
     def create_download_thread(self):
         """
         create a download thread.
@@ -311,6 +321,7 @@ class ThreadManager:
                 if space_left < self.pyload.config.get("general", "min_free_space"):
                     self.pyload.log.warning(self._("Not enough space left on device"))
                     self.pause = True
+                    self.paused_by_free_space = True
 
                 #: A skip and stop_queue meet a job either before or after it is started
                 with self.pyload.files.lock, self.lock:

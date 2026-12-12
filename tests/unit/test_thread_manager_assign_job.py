@@ -153,3 +153,24 @@ def test_thread_is_idle_again_after_a_job_that_lost_its_plugin():
     thread.run()
 
     assert held_after_the_job == [False]
+
+
+def test_pause_for_a_full_disk_is_told_apart_from_a_pause_by_hand(manager, job, tmp_path):
+    idle = DownloadThread()
+    manager = manager([idle], max_downloads=1)
+    assert manager.paused_by_free_space is False
+    manager._ = str
+    manager.pyload.log = Mock()
+    manager.pyload.config.get = lambda section, option: {
+        ("general", "storage_folder"): str(tmp_path),
+        ("general", "min_free_space"): 1 << 60,
+        ("download", "max_downloads"): 1,
+    }[section, option]
+
+    manager.assign_job()
+    paused, by_free_space = manager.pause, manager.paused_by_free_space
+    manager.pause = True
+
+    assert idle.jobs == []
+    assert (paused, by_free_space) == (True, True)
+    assert manager.paused_by_free_space is False
