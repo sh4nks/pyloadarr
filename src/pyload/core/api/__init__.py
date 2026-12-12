@@ -1095,8 +1095,9 @@ class Api:
     def skip_files(self, file_ids: list[int]) -> None:
         """
         Marks files as skipped: they are not downloaded and count as done for
-        their package. A running download is stopped first, a finished file is
-        left as it is. `restart_files` queues a skipped file again.
+        their package. A running download is stopped first and what it loaded is
+        removed, a finished file is left as it is. `restart_files` queues a skipped
+        file again.
 
         :param file_ids: list of file ids
         """

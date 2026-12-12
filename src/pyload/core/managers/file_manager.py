@@ -836,14 +836,21 @@ class FileManager:
     @change
     def skip_files(self, fids: list[int]) -> list[PyFile]:
         """
-        mark links as skipped, unless they are finished.
+        mark links as skipped, unless they are finished, and remove what they loaded.
         """
         skipped = []
         for fid in fids:
             pyfile = self.get_file(int(fid))
             if pyfile and not pyfile.has_status("finished"):
+                unfinished = self.pyload.db.get_unfinished_names(pyfile.packageid)
                 pyfile.error = ""
                 pyfile.set_status("skipped")
+                #: another link of the package may save under the same name
+                remaining = self.pyload.db.get_unfinished_names(pyfile.packageid)
+                self._remove_chunks(
+                    pyfile.package().folder,
+                    [name for name in unfinished if name not in remaining],
+                )
                 pyfile.release()
                 skipped.append(pyfile)
 

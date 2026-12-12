@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from pyload.core.datatypes.enums import Destination
@@ -27,6 +29,28 @@ def finished_packages(pyload_core, monkeypatch):
         lambda pypack: finished.append(pypack.id),
     )
     return finished
+
+
+@pytest.fixture
+def write_files(pyload_core):
+    written = []
+
+    def write(names):
+        folder = os.path.join(
+            pyload_core.config.get("general", "storage_folder"), "Zorblax Station"
+        )
+        os.makedirs(folder, exist_ok=True)
+        paths = [os.path.join(folder, name) for name in names]
+        for path in paths:
+            with open(path, mode="wb") as fp:
+                fp.write(b"partial")
+        written.extend(paths)
+        return paths
+
+    yield write
+    for path in written:
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def add_link(core, package_id, file_name, status="queued", error=""):
@@ -118,3 +142,35 @@ def test_collected_package_does_not_finish_by_skipping(
 
     assert link_of(pyload_core, file_id)[1] == 4
     assert finished_packages == []
+
+
+def test_skip_removes_what_the_link_loaded(pyload_core, add_package, write_files):
+    package_id = add_package()
+    add_link(pyload_core, package_id, "s01e01.mkv", "aborted")
+    stopped = add_link(pyload_core, package_id, "s01e02.mkv.crypted", "aborted")
+    loaded = write_files(
+        [
+            "s01e02.mkv.crypted.chunk0",
+            "s01e02.mkv.crypted.chunk1.chunk0",
+            "s01e02.mkv.crypted.mega_chunks",
+        ]
+    )
+    kept = write_files(["s01e01.mkv.chunk0", "s01e01.mkv.chunks", "s01e02.mkv"])
+
+    pyload_core.api.skip_files([stopped])
+
+    assert [path for path in loaded if os.path.exists(path)] == []
+    assert [path for path in kept if not os.path.exists(path)] == []
+
+
+def test_skip_keeps_what_another_link_loads_under_the_same_name(
+    pyload_core, add_package, write_files
+):
+    package_id = add_package()
+    mirror = add_link(pyload_core, package_id, "s01e01.mkv", "aborted")
+    add_link(pyload_core, package_id, "s01e01.mkv")
+    loaded = write_files(["s01e01.mkv.chunk0", "s01e01.mkv.chunks"])
+
+    pyload_core.api.skip_files([mirror])
+
+    assert [path for path in loaded if not os.path.exists(path)] == []
