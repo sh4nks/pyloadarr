@@ -312,13 +312,19 @@ class ThreadManager:
                     self.pyload.log.warning(self._("Not enough space left on device"))
                     self.pause = True
 
-                if free_threads and not self.pause:
-                    thread = free_threads[0]
-                    # self.downloaded += 1
+                #: A skip and stop_queue meet a job either before or after it is started
+                with self.pyload.files.lock, self.lock:
+                    if self.pyload.files.cache.get(job.id) is not job:
+                        #: skipped, deleted or restarted since get_job gave it out
+                        return
 
-                    job.set_status("starting")
-                    thread.put(job)
-                else:
+                    started = bool(free_threads) and not self.pause
+                    if started:
+                        # self.downloaded += 1
+                        job.set_status("starting")
+                        free_threads[0].put(job)
+
+                if not started:
                     # put job back
                     if occupied_plugins not in self.pyload.files.job_cache:
                         self.pyload.files.job_cache[occupied_plugins] = []

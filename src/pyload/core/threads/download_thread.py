@@ -39,6 +39,7 @@ class DownloadThread(PluginThread):
 
                 try:
                     if not pyfile.has_plugin():
+                        self.active = False
                         continue
                     # this pyfile was deleted while queueing
 
@@ -224,6 +225,8 @@ class DownloadThread(PluginThread):
         """
         assing job to thread.
         """
+        #: the job counts as running from here on, not from when the thread wakes up
+        self.active = job
         self.queue.put(job)
 
     def stop(self):

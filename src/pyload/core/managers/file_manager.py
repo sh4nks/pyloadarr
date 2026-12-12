@@ -843,6 +843,9 @@ class FileManager:
         for fid in fids:
             pyfile = self.get_file(int(fid))
             if pyfile and not pyfile.has_status("finished"):
+                if pyfile.id in self.pyload.thread_manager.processing_ids():
+                    #: started as a job after the caller stopped the downloads
+                    pyfile.abort_download()
                 unfinished = self.pyload.db.get_unfinished_names(pyfile.packageid)
                 pyfile.error = ""
                 pyfile.set_status("skipped")

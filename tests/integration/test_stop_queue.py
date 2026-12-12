@@ -1,3 +1,4 @@
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -55,3 +56,19 @@ def test_stop_queue_queues_the_running_downloads_again(
     assert link_of(pyload_core, stopped) == ("s01e01.mkv.crypted", 3)
     assert link_of(pyload_core, done) == ("s01e02.mkv.crypted", 0)
     assert link_of(pyload_core, idle) == ("s01e03.mkv.crypted", 9)
+
+
+def test_stop_queue_waits_for_a_job_that_is_being_started(pyload_core, monkeypatch):
+    manager = pyload_core.thread_manager
+    monkeypatch.setattr(manager, "threads", [])
+    monkeypatch.setattr(manager, "pause", False)
+    stopping = Thread(target=pyload_core.api.stop_queue)
+
+    with manager.lock:
+        stopping.start()
+        stopping.join(timeout=0.2)
+        paused_early = manager.pause
+    stopping.join()
+
+    assert paused_early is False
+    assert manager.pause is True

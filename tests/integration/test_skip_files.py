@@ -1,4 +1,5 @@
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -104,6 +105,32 @@ def test_skip_stops_a_running_download_first(pyload_core, add_package):
     pyfile.release()
 
     assert status_at_abort == [12]
+    assert link_of(pyload_core, file_id) == ("s01e01.mkv", 4, "")
+
+
+def test_skip_stops_a_download_that_started_after_the_downloads_were_stopped(
+    pyload_core, add_package, monkeypatch
+):
+    file_id = add_link(pyload_core, add_package(), "s01e01.mkv")
+    pyfile = pyload_core.files.get_file(file_id)
+    thread = SimpleNamespace(active=False)
+    monkeypatch.setattr(pyload_core.thread_manager, "threads", [thread])
+
+    def start_the_link(file_ids):
+        pyfile.set_status("starting")
+        thread.active = pyfile
+
+    def abort_download():
+        pyfile.set_status("aborted")
+        thread.active = False
+
+    monkeypatch.setattr(pyload_core.api, "stop_downloads", start_the_link)
+    pyfile.abort_download = abort_download
+
+    pyload_core.api.skip_files([file_id])
+    pyfile.release()
+
+    assert thread.active is False
     assert link_of(pyload_core, file_id) == ("s01e01.mkv", 4, "")
 
 

@@ -1,9 +1,12 @@
+import queue
+from threading import Lock, RLock, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from pyload.core.managers.thread_manager import ThreadManager
+from pyload.core.threads import download_thread
 
 
 class DownloadThread:
@@ -37,11 +40,16 @@ def manager(tmp_path, job):
     }
     manager = ThreadManager.__new__(ThreadManager)
     manager.pause = False
+    manager.lock = Lock()
     manager.pyload = SimpleNamespace(
         api=SimpleNamespace(is_time_download=lambda: True),
         config=SimpleNamespace(get=lambda section, option: config[section, option]),
         files=SimpleNamespace(
-            get_job=lambda occupied: job, get_decrypt_job=lambda: None, job_cache={}
+            get_job=lambda occupied: job,
+            get_decrypt_job=Mock(return_value=None),
+            job_cache={},
+            cache={job.id: job},
+            lock=RLock(),
         ),
     )
 
@@ -75,3 +83,73 @@ def test_job_waits_when_the_only_idle_thread_was_told_to_stop(manager, job):
     assert stopped.jobs == []
     assert manager.pyload.files.job_cache == {(): [job.id]}
     job.set_status.assert_not_called()
+
+
+def test_job_that_was_released_in_the_meantime_is_dropped(manager, job):
+    idle = DownloadThread()
+    manager = manager([idle], max_downloads=1)
+    manager.pyload.files.cache[job.id] = SimpleNamespace(id=job.id)
+
+    manager.assign_job()
+
+    assert idle.jobs == []
+    assert manager.pyload.files.job_cache == {}
+    job.set_status.assert_not_called()
+    manager.pyload.files.get_decrypt_job.assert_not_called()
+
+
+def test_job_waits_when_the_queue_was_stopped_while_it_was_prepared(manager, job):
+    idle = DownloadThread()
+    manager = manager([idle], max_downloads=1)
+    job.init_plugin = lambda: setattr(manager, "pause", True)
+
+    manager.assign_job()
+
+    assert idle.jobs == []
+    assert manager.pyload.files.job_cache == {(): [job.id]}
+    job.set_status.assert_not_called()
+
+
+@pytest.mark.parametrize("held", ["manager", "files"])
+def test_job_is_started_with_the_locks_that_a_stop_and_a_skip_take(manager, job, held):
+    idle = DownloadThread()
+    manager = manager([idle], max_downloads=1)
+    lock = manager.lock if held == "manager" else manager.pyload.files.lock
+    assigning = Thread(target=manager.assign_job)
+
+    with lock:
+        assigning.start()
+        assigning.join(timeout=0.2)
+        started_early = list(idle.jobs)
+    assigning.join()
+
+    assert started_early == []
+    assert idle.jobs == [job]
+
+
+def test_thread_holds_its_job_before_it_wakes_up(job):
+    thread = download_thread.DownloadThread.__new__(download_thread.DownloadThread)
+    thread.queue = queue.Queue()
+
+    thread.put(job)
+
+    assert thread.active is job
+    assert thread.queue.get_nowait() is job
+
+
+def test_thread_is_idle_again_after_a_job_that_lost_its_plugin():
+    thread = download_thread.DownloadThread.__new__(download_thread.DownloadThread)
+    thread.queue = queue.Queue()
+    thread.pyload = SimpleNamespace(files=SimpleNamespace(save=lambda: None))
+    thread.m = SimpleNamespace(threads=[thread])
+    held_after_the_job = []
+    released = SimpleNamespace(
+        has_plugin=lambda: False,
+        check_if_processed=lambda: held_after_the_job.append(thread.active),
+    )
+    thread.put(released)
+    thread.queue.put("quit")
+
+    thread.run()
+
+    assert held_after_the_job == [False]

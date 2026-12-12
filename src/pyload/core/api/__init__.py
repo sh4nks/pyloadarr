@@ -1162,12 +1162,15 @@ class Api:
         Pauses the server and stops the running downloads. They are queued again
         and keep what they loaded, so they continue once the server is unpaused.
         """
-        self.pyload.thread_manager.pause = True
-        stopped = [
-            thread.active
-            for thread in self.pyload.thread_manager.threads
-            if isinstance(thread.active, PyFile)
-        ]
+        thread_manager = self.pyload.thread_manager
+        #: assign_job starts a job with this lock, so none starts unseen
+        with thread_manager.lock:
+            thread_manager.pause = True
+            stopped = [
+                thread.active
+                for thread in thread_manager.threads
+                if isinstance(thread.active, PyFile)
+            ]
         for pyfile in stopped:
             pyfile.abort_download()
 
