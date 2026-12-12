@@ -142,3 +142,36 @@ def test_delete_link_keeps_chunks_another_link_saves_to(pyload_core):
     pyload_core.files.delete_link(first_id)
     assert [path for path in chunks if os.path.exists(path)] == []
     assert pyload_core.files.get_package(package_id) is None
+
+
+def chunk_that_cannot_be_removed(core, folder, file_name):
+    path = os.path.join(
+        core.config.get("general", "storage_folder"), folder, f"{file_name}.chunks"
+    )
+    os.makedirs(path)
+    return path
+
+
+def test_delete_package_goes_through_when_a_chunk_cannot_be_removed(pyload_core):
+    package_id = add_package(pyload_core, "Osric Vale", "osric.vale.s01e01.mkv")
+    blocked = chunk_that_cannot_be_removed(pyload_core, "Osric Vale", "osric.vale.s01e01.mkv")
+
+    pyload_core.files.delete_package(package_id)
+
+    assert os.path.isdir(blocked)
+    assert package_id not in pyload_core.files.package_cache
+    assert pyload_core.files.get_package(package_id) is None
+
+
+def test_delete_link_goes_through_when_a_chunk_cannot_be_removed(pyload_core):
+    package_id = add_package(pyload_core, "Pell Harbor", "pell.harbor.s01e01.mkv")
+    file_id = add_link(pyload_core, package_id, "pell.harbor.s01e02.mkv", "aborted")
+    last = add_link(pyload_core, package_id, "pell.harbor.s01e03.mkv")
+    chunk_that_cannot_be_removed(pyload_core, "Pell Harbor", "pell.harbor.s01e02.mkv")
+    cached = pyload_core.files.get_file(last)
+
+    pyload_core.files.delete_link(file_id)
+    order_of_the_last = cached.order
+    pyload_core.files.delete_package(package_id)
+
+    assert order_of_the_last == 1

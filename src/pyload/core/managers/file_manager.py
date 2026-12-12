@@ -213,13 +213,21 @@ class FileManager:
             return
 
         dl_names = {fs.safename(name) for name in names}
-        for entry in os.listdir(dl_folder):
-            #: MegaCoNz downloads each of its chunks in chunks and keeps a record of them
-            partial = re.fullmatch(
-                r"(.+?)(\.chunk\d+)*\.(chunk\d+|chunks|mega_chunks)", entry
+        try:
+            for entry in os.listdir(dl_folder):
+                #: MegaCoNz downloads each of its chunks in chunks and keeps a record of them
+                partial = re.fullmatch(
+                    r"(.+?)(\.chunk\d+)*\.(chunk\d+|chunks|mega_chunks)", entry
+                )
+                if partial and partial[1] in dl_names:
+                    os.remove(os.path.join(dl_folder, entry))
+        except OSError as exc:
+            #: the link or package is deleted all the same
+            self.pyload.log.warning(
+                self._("Partial files in {folder} were not removed: {error}").format(
+                    folder=dl_folder, error=exc
+                )
             )
-            if partial and partial[1] in dl_names:
-                os.remove(os.path.join(dl_folder, entry))
 
     # ----------------------------------------------------------------------
     @lock
