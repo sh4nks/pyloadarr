@@ -235,6 +235,12 @@ def extract_package(api: Api, package_id: int) -> None:
     api.service_call("ExtractArchive.extract_package", [package_id])
 
 
+def move_to_library(api: Api, package_id: int) -> None:
+    if not api.has_service("MediaLibrary", "move_package"):
+        flask.abort(404)
+    api.service_call("MediaLibrary.move_package", [package_id])
+
+
 def delete_packages(api: Api, package_ids: list[int], destination: str) -> None:
     #: A delete waits for a running download with the lock every list needs
     api.stop_downloads(
@@ -285,6 +291,7 @@ PACKAGE_ACTIONS = {
 SINGLE_PACKAGE_ACTIONS = {
     "reverse": Action("MODIFY", reverse_links),
     "extract": Action("STATUS", extract_package, _l("Extraction started")),
+    "library": Action("STATUS", move_to_library, _l("Move to the library started")),
     "order": Action(
         "MODIFY",
         lambda api, package_id: api.order_package(package_id, requested_position()),

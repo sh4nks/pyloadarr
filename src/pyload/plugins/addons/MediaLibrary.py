@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pyload.core.utils import fs
 
-from ..base.addon import BaseAddon, threaded
+from ..base.addon import BaseAddon, expose, threaded
 
 
 def spaced(title):
@@ -173,14 +173,26 @@ class MediaLibrary(BaseAddon):
         }
         self.extract_failed = set()
 
+    def activate(self):
+        for option in ("shows", "movies"):
+            self.check_folder(self.config.get(option))
+
+    def config_changed(self, category, option, value, section):
+        if category == self.classname and option in ("shows", "movies"):
+            self.check_folder(value)
+
+    def check_folder(self, folder):
+        if folder and not os.access(folder, os.W_OK | os.X_OK):
+            self.log_error(self._("Folder is missing or not writable: {}").format(folder))
+
     def file_finished(self, pyfile):
         if self.config.get("per_episode") and is_video(pyfile.name):
-            self.move_package(pyfile.package(), episode=pyfile.id)
+            self.move(pyfile.package(), episode=pyfile.id)
 
     def package_finished(self, pypack):
         #: ExtractArchive reports every package with `archive_processed` once it is done
         if not self.pyload.config.get_plugin("ExtractArchive", "enabled"):
-            self.move_package(pypack)
+            self.move(pypack, complete=True)
 
     def package_extract_failed(self, pypack):
         self.extract_failed.add(pypack.id)
@@ -192,10 +204,20 @@ class MediaLibrary(BaseAddon):
                 self._("Extraction failed, nothing moved: {}").format(pypack.name)
             )
         else:
-            self.move_package(pypack)
+            self.move(pypack, complete=True)
+
+    @expose
+    def move_package(self, *ids):
+        """
+        Move the files of the packages with the given ids into the library.
+        """
+        for pid in ids:
+            pypack = self.pyload.files.get_package(int(pid))
+            if pypack:
+                self.move(pypack)
 
     @threaded
-    def move_package(self, pypack, episode=None):
+    def move(self, pypack, complete=False, episode=None):
         shows = self.config.get("shows")
         movies = self.config.get("movies")
         for library in (shows, movies):
@@ -211,19 +233,23 @@ class MediaLibrary(BaseAddon):
             )
             return
 
+        #: A finished package is not asked for its links: the last one of them is
+        #: marked as finished after the event, as the link of a finished episode is
         downloading = []
-        if episode is not None:
+        if not complete:
             links = pypack.get_children()
-            if any(is_archive(link["name"]) for link in links.values()):
-                return
-            #: Which video of a movie is the main one shows once all of them are there
-            movies = ""
-            #: The link of the episode itself is marked as finished after its event
             downloading = [
                 fs.safename(link["name"])
                 for fid, link in links.items()
                 if fid != episode and link["status"] not in (0, 4)
             ]
+            if episode is None and not downloading:
+                complete = True
+            elif any(is_archive(link["name"]) for link in links.values()):
+                return
+            else:
+                #: Which video of a movie is the main one shows once all of them are there
+                movies = ""
 
         storage_folder = self.pyload.config.get("general", "storage_folder")
         source = Path(storage_folder, pypack.folder)
@@ -251,7 +277,7 @@ class MediaLibrary(BaseAddon):
                         if Path(root) != source and not os.listdir(root):
                             os.rmdir(root)
                 #: The next download of an unfinished package still needs its folder
-                if episode is None and source.is_dir() and not os.listdir(source):
+                if complete and source.is_dir() and not os.listdir(source):
                     os.rmdir(source)
 
             except OSError as exc:

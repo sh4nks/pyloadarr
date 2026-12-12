@@ -206,6 +206,7 @@ def addon(folders):
             get_plugin=lambda plugin, option: False,
         ),
         log=Mock(),
+        debug=0,
     )
     addon._ = str
     addon.lock = threading.Lock()
@@ -335,3 +336,59 @@ def test_movie_waits_for_its_package(folders, addon):
     addon.file_finished(finished(pypack, "some.movie-sample.mkv"))
 
     assert tree(folders) == [f"downloads/{name}/some.movie-sample.mkv"]
+
+
+def test_service_moves_a_package_whose_move_failed(folders, addon):
+    files = ["Show.S01E01.mkv"]
+    pypack = downloading(folders, "Show.S01", files, files, done=files)
+    addon.pyload.files = SimpleNamespace(get_package={7: pypack}.get)
+    (folders / "shows").chmod(0o500)
+
+    addon.package_finished(pypack)
+    assert tree(folders) == ["downloads/Show.S01/Show.S01E01.mkv"]
+
+    (folders / "shows").chmod(0o700)
+    addon.move_package("7", 8)
+    assert tree(folders) == ["shows/Show/Season 01/Show.S01E01.mkv"]
+    assert not (folders / "downloads" / "Show.S01").exists()
+
+
+def test_service_leaves_the_running_downloads_of_a_package(folders, addon):
+    files = ["Show.S01E01.mkv", "Show.S01E02.mkv"]
+    pypack = downloading(folders, "Show.S01", files, files, done=["Show.S01E01.mkv"])
+    addon.pyload.files = SimpleNamespace(get_package={7: pypack}.get)
+
+    addon.move_package(7)
+
+    assert tree(folders) == [
+        "downloads/Show.S01/Show.S01E02.mkv",
+        "shows/Show/Season 01/Show.S01E01.mkv",
+    ]
+
+
+def reported_errors(addon):
+    return [call.args[1] for call in addon.pyload.log.error.call_args_list]
+
+
+def test_library_folders_are_checked_when_the_addon_is_activated(folders, addon):
+    addon.activate()
+    assert reported_errors(addon) == []
+
+    addon.config["shows"] = str(folders / "missing")
+    (folders / "movies").chmod(0o500)
+    addon.activate()
+    (folders / "movies").chmod(0o700)
+
+    assert reported_errors(addon) == [
+        f"Folder is missing or not writable: {folders / 'missing'}",
+        f"Folder is missing or not writable: {folders / 'movies'}",
+    ]
+
+
+def test_library_folder_is_checked_when_it_is_changed(folders, addon):
+    addon.config_changed("MediaLibrary", "season_folder", "S01", "plugin")
+    addon.config_changed("OtherAddon", "shows", "/nowhere", "plugin")
+    addon.config_changed("MediaLibrary", "movies", "", "plugin")
+    addon.config_changed("MediaLibrary", "shows", "/nowhere", "plugin")
+
+    assert reported_errors(addon) == ["Folder is missing or not writable: /nowhere"]

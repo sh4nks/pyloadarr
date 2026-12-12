@@ -1155,6 +1155,32 @@ def test_extract_is_hidden_without_the_addon(user_client, package_id):
     assert user_client.post(f"{COLLECTOR}/{package_id}/extract").status_code == 404
 
 
+def test_move_to_library_is_hidden_without_the_addon(user_client, package_id):
+    html = user_client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
+        as_text=True
+    )
+
+    assert f'id="package-library-{package_id}"' not in html
+    assert user_client.post(f"{COLLECTOR}/{package_id}/library").status_code == 404
+
+
+def test_move_to_library_calls_the_addon(user_client, pyload_core, monkeypatch, package_id):
+    monkeypatch.setitem(
+        pyload_core.addon_manager.rpc_methods, "MediaLibrary", {"move_package": ""}
+    )
+    calls = _record_calls(monkeypatch, pyload_core.api, "service_call")
+
+    html = user_client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
+        as_text=True
+    )
+    response = user_client.post(f"{COLLECTOR}/{package_id}/library")
+
+    assert f'id="package-library-{package_id}"' in html
+    assert calls == [("MediaLibrary.move_package", [package_id])]
+    toast = json.loads(response.headers["HX-Trigger"])["showToast"]
+    assert toast["message"] == "Move to the library started"
+
+
 @pytest.mark.parametrize(
     "method, path",
     [

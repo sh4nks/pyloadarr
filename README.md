@@ -91,6 +91,11 @@ How it sorts a package:
     it failed. Switch off its "Move to trash instead delete", or extracted archives pile
     up in a trash folder that nothing empties.
 
+When a move fails, for example because pyLoadarr may not write to the library, the error
+is in the log and the files stay in the download folder. Once the cause is fixed, open the
+package in the queue and press "Move to library". The addon also logs an error when it is
+switched on, or a library folder is changed, and it cannot write to that folder.
+
 The addon needs "Create folder for each package" (Settings, General), which is the default.
 In Docker, mount the library as well, writable for the container's user, for example
 `-v <LIBRARYDIR>:/library`, and enter `/library` in the addon settings. A move between the
