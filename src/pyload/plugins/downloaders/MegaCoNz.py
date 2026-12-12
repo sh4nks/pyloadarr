@@ -14,7 +14,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from pyload.core.network.exceptions import Abort
+from pyload.core.network.exceptions import Abort, Fail
 from pyload.core.network.http.exceptions import BadHeader
 from pyload.core.network.request_factory import get_url
 from pyload.core.utils import format, fs
@@ -588,13 +588,6 @@ class MegaChunkedDownload:
                     except OSError:
                         pass
 
-            # Validate final file size
-            final_size = os.path.getsize(self.filename)
-            if final_size != self.file_size:
-                self.plugin.log_warning(
-                    f"Final file size mismatch: {final_size} != {self.file_size}"
-                )
-
             # Clean up metadata
             metadata_path = self.get_chunk_metadata_path(self.filename)
             if exists(metadata_path):
@@ -603,12 +596,30 @@ class MegaChunkedDownload:
                 except OSError:
                     pass
 
+            final_size = os.path.getsize(self.filename)
+            if final_size != self.file_size:
+                #: The chunks are gone by now, the next try loads the file from its start
+                os.remove(self.filename)
+                self.plugin.fail(f"Final file size mismatch: {final_size} != {self.file_size}")
+
             self.plugin.log_info("Chunks merged successfully")
 
         except IOError as exc:
             self.plugin.fail(f"Error merging chunks: {exc}")
 
         self.plugin.pyfile.set_progress(100)
+
+    def try_chunk_again(self, queue, item, failure):
+        """Queue the chunk again. After three tries the download ends with the failure."""
+        chunk_index = item[0]
+        tries = self.chunk_tries[chunk_index] = self.chunk_tries.get(chunk_index, 0) + 1
+        if tries < 3:
+            self.plugin.log_warning(f"Chunk {chunk_index} is loaded again: {failure}")
+            queue.put(item)
+        else:
+            if self.exception_holder is None:
+                self.exception_holder = failure
+            self.stop_requests = True
 
     @threaded
     def download_worker(self, queue, lock, thread=None):
@@ -643,6 +654,15 @@ class MegaChunkedDownload:
                         browser, self.url, self.filename, chunk_index, start_pos, end_pos
                     )
 
+                    expected_bytes = end_pos - start_pos + 1
+                    if bytes_downloaded != expected_bytes:
+                        self.try_chunk_again(
+                            queue,
+                            item,
+                            Fail(f"Chunk {chunk_index} has {bytes_downloaded} of {expected_bytes} bytes"),
+                        )
+                        continue
+
                     with lock:
                         self.chunks_downloaded[res_index] = bytes_downloaded
                         self.aggregated_dl.set_persisted_bytes(
@@ -668,7 +688,8 @@ class MegaChunkedDownload:
                         self.stop_requests = True
                         continue
 
-                    raise
+                    self.try_chunk_again(queue, item, exc)
+                    continue
 
                 except Exception as exc:
                     if self.exception_holder is None:
@@ -686,6 +707,7 @@ class MegaChunkedDownload:
         self.chunks_downloaded = metadata.get("chunks_downloaded", {}) if metadata else {}
         self.stop_requests = False
         self.exception_holder = None
+        self.chunk_tries = {}
 
         dl_chunks = self.pyload.config.get("download", "chunks")
         chunk_limit = self.plugin.chunk_limit or -1
@@ -782,7 +804,7 @@ def get_info(urls):
 class MegaCoNz(BaseDownloader):
     __name__ = "MegaCoNz"
     __type__ = "downloader"
-    __version__ = "0.65"
+    __version__ = "0.62"
     __status__ = "testing"
 
     __pattern__ = r"https?://(?:www\.)?mega(?:\.co)?\.nz/(?:file/(?P<ID1>[\w^_]+)#(?P<K1>[\w\-,=]+)|folder/(?P<ID2>[\w^_]+)#(?P<K2>[\w\-,=]+)/file/(?P<NID>[\w^_]+)|#!(?P<ID3>[\w^_]+)!(?P<K3>[\w\-,=]+))"
