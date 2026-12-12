@@ -965,7 +965,10 @@ def add_collector_package(pyload_core):
         return package_ids[-1]
 
     yield add
-    pyload_core.api.delete_packages(package_ids)
+    #: tests replace api.delete_packages, the file manager is never replaced
+    for package_id in package_ids:
+        pyload_core.files.delete_package(package_id)
+    pyload_core.files.save()
 
 
 @pytest.fixture
