@@ -456,6 +456,102 @@ def test_stop_calls_the_api(user_client, pyload_core, monkeypatch):
     assert calls == ["stop"]
 
 
+@pytest.fixture
+def stored_limits(pyload_core):
+    config = pyload_core.config
+    stored = {
+        option: config.get("download", option) for option in ("max_downloads", "chunks")
+    }
+    yield stored
+    for option, value in stored.items():
+        config.set("download", option, value)
+
+
+def test_status_shows_the_download_limits(user_client, pyload_core, stored_limits):
+    pyload_core.config.set("download", "max_downloads", 5)
+    pyload_core.config.set("download", "chunks", 2)
+    limited = user_client.get("/fragments/status").get_data(as_text=True)
+    pyload_core.config.set("download", "chunks", -1)
+    unlimited = user_client.get("/fragments/status").get_data(as_text=True)
+
+    assert 'id="limits-open"' in limited
+    assert "statusChanged from:body" in limited
+    assert '<b title="Maximum parallel downloads">5</b>' in limited
+    assert '<b title="Maximum connections for one download">2</b>' in limited
+    assert '<b title="Maximum connections for one download">no limit</b>' in unlimited
+
+
+def test_limits_dialog_opens_with_the_stored_values(
+    user_client, pyload_core, stored_limits
+):
+    pyload_core.config.set("download", "max_downloads", 5)
+    pyload_core.config.set("download", "chunks", 2)
+
+    response = user_client.get("/fragments/limits")
+    html = response.get_data(as_text=True)
+
+    assert json.loads(response.headers["HX-Trigger-After-Settle"]) == {
+        "openDialog": {"id": "limits"}
+    }
+    assert 'name="max_downloads" value="5"' in html
+    assert 'name="chunks" value="2"' in html
+
+
+def test_limits_are_saved(user_client, pyload_core, stored_limits):
+    response = user_client.post(
+        "/fragments/limits", data={"max_downloads": "7", "chunks": "-1"}
+    )
+
+    events = json.loads(response.headers["HX-Trigger"])
+    assert pyload_core.config.get("download", "max_downloads") == 7
+    assert pyload_core.config.get("download", "chunks") == -1
+    assert events["closeDialog"] == {"id": "limits"}
+    assert events["statusChanged"] is True
+    assert events["showToast"]["message"] == "Limits saved"
+
+
+@pytest.mark.parametrize(
+    "max_downloads, chunks, error",
+    [
+        ("0", "3", "Enter 1 or more parallel downloads."),
+        ("", "3", "Enter 1 or more parallel downloads."),
+        ("2", "0", "Enter 1 or more connections, or -1 for no limit."),
+        ("2", "-2", "Enter 1 or more connections, or -1 for no limit."),
+        ("2", "many", "Enter 1 or more connections, or -1 for no limit."),
+    ],
+)
+def test_limits_out_of_range_are_not_saved(
+    user_client, pyload_core, stored_limits, max_downloads, chunks, error
+):
+    response = user_client.post(
+        "/fragments/limits", data={"max_downloads": max_downloads, "chunks": chunks}
+    )
+    html = response.get_data(as_text=True)
+
+    assert error in html
+    assert f'name="max_downloads" value="{max_downloads}"' in html
+    assert f'name="chunks" value="{chunks}"' in html
+    assert "HX-Trigger" not in response.headers
+    assert pyload_core.config.get("download", "max_downloads") == stored_limits["max_downloads"]
+    assert pyload_core.config.get("download", "chunks") == stored_limits["chunks"]
+
+
+def test_limits_are_only_shown_without_the_settings_permission(
+    list_only_client, pyload_core, stored_limits
+):
+    client = list_only_client
+    limits = {"max_downloads": "7", "chunks": "7"}
+
+    status = client.get("/fragments/status").get_data(as_text=True)
+
+    assert 'id="limits-shown"' in status
+    assert 'id="limits-open"' not in status
+    assert '<dialog id="limits"' not in client.get("/dashboard").get_data(as_text=True)
+    assert client.get("/fragments/limits").status_code == 403
+    assert client.post("/fragments/limits", data=limits).status_code == 403
+    assert pyload_core.config.get("download", "chunks") == stored_limits["chunks"]
+
+
 def test_unknown_server_action_is_not_found(user_client):
     assert user_client.post("/fragments/server/shutdown").status_code == 404
 

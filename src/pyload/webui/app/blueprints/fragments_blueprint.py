@@ -22,7 +22,7 @@ from pyload.core.utils import fs
 from .. import file_browser
 from ..auth import current_user
 from ..extensions import api
-from ..helpers import render_template
+from ..helpers import download_limits, render_template
 from ..htmx import (
     fragment,
     not_modified_or,
@@ -83,6 +83,37 @@ def server_action(action: str) -> ResponseReturnValue:
         return body
     message = str(SERVER_ACTION_MESSAGES[action])
     return with_events(body, showToast={"message": message, "level": "info"})
+
+
+def render_limits_form(values: Mapping[str, Any], errors: Sequence[str] = ()) -> str:
+    return render_template("fragments/limits_form.html", values=values, errors=errors)
+
+
+@bp.route("/limits", methods=["GET", "POST"], endpoint="limits")
+@fragment("SETTINGS")
+def limits() -> ResponseReturnValue:
+    if flask.request.method == "GET":
+        return opening_dialog(render_limits_form(download_limits()), "limits")
+
+    form = flask.request.form
+    max_downloads = form.get("max_downloads", type=int)
+    chunks = form.get("chunks", type=int)
+    errors = []
+    if max_downloads is None or max_downloads < 1:
+        errors.append(_("Enter 1 or more parallel downloads."))
+    if chunks is None or chunks < 1 and chunks != -1:
+        errors.append(_("Enter 1 or more connections, or -1 for no limit."))
+    if errors:
+        return render_limits_form(form, errors)
+
+    api.set_config_value("download", "max_downloads", max_downloads)
+    api.set_config_value("download", "chunks", chunks)
+    return with_events(
+        "",
+        closeDialog={"id": "limits"},
+        showToast={"message": _("Limits saved"), "level": "info"},
+        statusChanged=True,
+    )
 
 
 @bp.route("/downloads", endpoint="downloads")

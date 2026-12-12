@@ -30,7 +30,13 @@ from .auth import FailedLoginThrottle, current_user
 from .blueprints import api_bp, app_bp, cnl_bp, fragments_bp, settings_fragments_bp
 from .config import flask_config
 from .extensions import api, babel, compress, csrf, session, themes
-from .helpers import JSONProvider, has_service, pause_reason, render_template
+from .helpers import (
+    JSONProvider,
+    download_limits,
+    has_service,
+    pause_reason,
+    render_template,
+)
 from .htmx import send_browser_to_login
 
 
@@ -113,6 +119,7 @@ def configure_template_filters(app: flask.Flask) -> None:
     app.jinja_env.filters["formatsize"] = format.size
     app.jinja_env.globals["has_service"] = has_service
     app.jinja_env.globals["pause_reason"] = pause_reason
+    app.jinja_env.globals["download_limits"] = download_limits
 
 
 def configure_context_processors(app: flask.Flask) -> None:

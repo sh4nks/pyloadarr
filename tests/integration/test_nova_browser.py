@@ -913,3 +913,44 @@ def test_notify_choice_is_hidden_where_the_browser_cannot_notify(page, live_serv
 
     expect(page.locator("#captcha-form")).to_be_visible()
     expect(page.locator("[data-notify-choice]")).to_be_hidden()
+
+
+@pytest.fixture
+def stored_limits(pyload_core):
+    config = pyload_core.config
+    stored = {option: config.get("download", option) for option in ("max_downloads", "chunks")}
+    yield stored
+    for option, value in stored.items():
+        config.set("download", option, value)
+
+
+def test_download_limits_are_changed_from_the_status_bar(signed_in_page, pyload_core, stored_limits):
+    page = signed_in_page
+    dialog = page.locator("#limits")
+
+    page.click("#limits-open")
+    expect(dialog).to_have_attribute("open", "")
+    expect(dialog.locator("#limits-max-downloads")).to_be_focused()
+    dialog.locator("#limits-max-downloads").fill("6")
+    dialog.locator("#limits-chunks").fill("2")
+    dialog.locator("#limits-submit").click()
+
+    expect(dialog).not_to_have_attribute("open", "")
+    expect(toast(page, "Limits saved")).to_be_visible()
+    expect(page.locator("#limits-open")).to_contain_text("6 parallel downloads")
+    expect(page.locator("#limits-open")).to_contain_text("2 connections for one download")
+    assert pyload_core.config.get("download", "max_downloads") == 6
+    assert pyload_core.config.get("download", "chunks") == 2
+
+
+def test_limits_dialog_keeps_a_refused_value_open(signed_in_page, pyload_core, stored_limits):
+    page = signed_in_page
+    dialog = page.locator("#limits")
+
+    page.click("#limits-open")
+    dialog.locator("#limits-chunks").fill("0")
+    dialog.locator("#limits-submit").click()
+
+    expect(dialog.locator(".notice-error")).to_have_text("Enter 1 or more connections, or -1 for no limit.")
+    expect(dialog).to_have_attribute("open", "")
+    assert pyload_core.config.get("download", "chunks") == stored_limits["chunks"]

@@ -61,6 +61,13 @@ def pause_reason(status: ServerStatus) -> str | None:
     return "user"
 
 
+def download_limits() -> dict[str, int]:
+    return {
+        option: api.get_config_value("download", option)
+        for option in ("max_downloads", "chunks")
+    }
+
+
 def is_loopback_request(request: flask.Request = flask.request, check_source: bool = True) -> bool:
     if check_source:
         if any(

@@ -89,6 +89,10 @@
   </dialog>
   {% endif %}
 
+  {% if user.is_authenticated and perms.SETTINGS %}
+  <dialog id="limits" class="dialog" aria-labelledby="limits-title" data-empty-on-close></dialog>
+  {% endif %}
+
   {% if user.is_authenticated and perms.STATUS %}
   <dialog id="captcha" class="dialog dialog-captcha" aria-labelledby="captcha-title" data-empty-on-close></dialog>
   {% endif %}
