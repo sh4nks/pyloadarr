@@ -2809,8 +2809,8 @@
     },
     "/api/skip_files": {
       "post": {
-        "summary": "Marks files as skipped: they are not downloaded and count as done for their package. A running download is stopped first, a finished file is left as it is. `restart_files` queues a skipped file again.",
-        "description": "Marks files as skipped: they are not downloaded and count as done for their package. A running download is stopped first, a finished file is left as it is. `restart_files` queues a skipped file again.",
+        "summary": "Marks files as skipped: they are not downloaded and count as done for their package. A running download is stopped first and what it loaded is removed, a finished file is left as it is. `restart_files` queues a skipped file again.",
+        "description": "Marks files as skipped: they are not downloaded and count as done for their package. A running download is stopped first and what it loaded is removed, a finished file is left as it is. `restart_files` queues a skipped file again.",
         "tags": [
           "pyLoad REST"
         ],
