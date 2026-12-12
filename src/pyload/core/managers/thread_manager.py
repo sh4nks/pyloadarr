@@ -286,7 +286,7 @@ class ThreadManager:
 
         # long waiting plugins are not counted towards the download limit, so we add them as extra
         self.check_thread_count(extra=len(long_waiting_plugins))
-        free_threads = [x for x in self.threads if not x.active]
+        free_threads = [x for x in self.threads if not x.active and x.running]
 
         occupied_plugins = sorted(over_limit_plugins + long_waiting_plugins + non_parallel_plugins)
         occupied_plugins = tuple(set(occupied_plugins))  # remove duplicates
