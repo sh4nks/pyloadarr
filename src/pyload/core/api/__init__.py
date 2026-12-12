@@ -1136,6 +1136,24 @@ class Api:
         for pyfile in pyfiles:
             pyfile.abort_download()
 
+    @permission(Perms.MODIFY)
+    @post
+    def stop_queue(self) -> None:
+        """
+        Pauses the server and stops the running downloads. They are queued again
+        and keep what they loaded, so they continue once the server is unpaused.
+        """
+        self.pyload.thread_manager.pause = True
+        stopped = [
+            thread.active
+            for thread in self.pyload.thread_manager.threads
+            if isinstance(thread.active, PyFile)
+        ]
+        for pyfile in stopped:
+            pyfile.abort_download()
+
+        self.pyload.files.requeue_aborted(stopped)
+
     @legacy("stopDownloads")
     @permission(Perms.MODIFY)
     @post

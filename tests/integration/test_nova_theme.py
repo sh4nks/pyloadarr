@@ -358,13 +358,78 @@ def test_pause_and_resume(user_client, pyload_core):
 
     assert pyload_core.thread_manager.pause is True
     assert html.lstrip().startswith('<section id="status"')
+    assert _queue_state(html) == "Paused"
     assert 'id="server-resume"' in html
     assert 'id="server-pause"' not in html
 
     html = user_client.post("/fragments/server/resume").get_data(as_text=True)
 
     assert pyload_core.thread_manager.pause is False
+    assert _queue_state(html) == "Running"
     assert 'id="server-pause"' in html
+
+
+def _queue_state(html):
+    state = re.search(r'<span id="queue-state".*?</span>(.*?)</span>\s*<span', html, re.S)
+    return " ".join(re.sub(r"<[^>]+>", "", state.group(1)).split())
+
+
+def test_status_says_that_free_space_paused_the_queue(
+    user_client, pyload_core, monkeypatch
+):
+    monkeypatch.setattr(pyload_core.thread_manager, "pause", True)
+    monkeypatch.setattr(pyload_core.api, "free_space", lambda: 0)
+
+    html = user_client.get("/fragments/status").get_data(as_text=True)
+
+    assert _queue_state(html) == "Paused: not enough free space"
+    assert 'id="server-resume"' in html
+
+
+def test_status_says_that_the_download_time_paused_the_queue(
+    user_client, pyload_core, monkeypatch
+):
+    monkeypatch.setattr(pyload_core.thread_manager, "pause", False)
+    monkeypatch.setattr(pyload_core.api, "is_time_download", lambda: False)
+
+    html = user_client.get("/fragments/status").get_data(as_text=True)
+
+    assert _queue_state(html) == "Paused: outside the download time"
+    assert 'id="server-pause"' in html
+
+
+def test_paused_status_counts_the_downloads_that_still_run(
+    user_client, pyload_core, monkeypatch
+):
+    manager = pyload_core.thread_manager
+    monkeypatch.setattr(manager, "pause", True)
+    monkeypatch.setattr(manager, "processing_ids", lambda: [1])
+    one = user_client.get("/fragments/status").get_data(as_text=True)
+    monkeypatch.setattr(manager, "processing_ids", lambda: [1, 2])
+    two = user_client.get("/fragments/status").get_data(as_text=True)
+    monkeypatch.setattr(manager, "pause", False)
+    running = user_client.get("/fragments/status").get_data(as_text=True)
+
+    assert _queue_state(one) == "Paused 1 download still runs"
+    assert _queue_state(two) == "Paused 2 downloads still run"
+    assert _queue_state(running) == "Running"
+
+
+def test_stop_queue_is_offered_while_downloads_run(
+    user_client, pyload_core, monkeypatch
+):
+    manager = pyload_core.thread_manager
+    idle = user_client.get("/fragments/status").get_data(as_text=True)
+    monkeypatch.setattr(manager, "processing_ids", lambda: [1])
+    running = user_client.get("/fragments/status").get_data(as_text=True)
+    monkeypatch.setattr(manager, "pause", True)
+    paused = user_client.get("/fragments/status").get_data(as_text=True)
+
+    assert 'id="server-stop"' not in idle
+    assert 'id="server-stop"' in running
+    assert 'id="server-stop"' in paused
+    assert 'hx-confirm="Stop the queue? Running downloads are stopped' in running
+    assert "Abort Downloads" not in running
 
 
 @pytest.mark.parametrize(
@@ -383,9 +448,7 @@ def test_toggles_flip_the_setting(user_client, pyload_core, action, section):
 
 def test_stop_calls_the_api(user_client, pyload_core, monkeypatch):
     calls = []
-    monkeypatch.setattr(
-        pyload_core.api, "stop_all_downloads", lambda: calls.append("stop")
-    )
+    monkeypatch.setattr(pyload_core.api, "stop_queue", lambda: calls.append("stop"))
 
     response = user_client.post("/fragments/server/stop")
 

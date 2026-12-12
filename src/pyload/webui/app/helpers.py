@@ -5,6 +5,7 @@ from typing import Any
 import flask
 import flask_themes2
 
+from pyload.core.datatypes.data import ServerStatus
 from pyload.core.utils.web.check import is_loopback_address
 
 from .extensions import api
@@ -45,6 +46,19 @@ def has_service(service_name: str) -> bool:
         return False
 
     return api.has_service(plugin, func)
+
+
+def pause_reason(status: ServerStatus) -> str | None:
+    if not status.pause:
+        return None if status.download else "time"
+    try:
+        space_left = api.free_space() >> 20
+    except OSError:
+        #: the download folder is missing
+        return "user"
+    if space_left < api.get_config_value("general", "min_free_space"):
+        return "space"
+    return "user"
 
 
 def is_loopback_request(request: flask.Request = flask.request, check_source: bool = True) -> bool:

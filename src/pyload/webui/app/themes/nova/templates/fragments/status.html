@@ -20,9 +20,16 @@
   {% endif %}
   {%- endmacro %}
 
-  <span class="status-item">
+  {% set reason = pause_reason(status) %}
+  <span id="queue-state" class="status-item">
     <span class="dot {% if status.download %}dot-on{% else %}dot-off{% endif %}"></span>
-    {% if status.download %}{{ _('Running') }}{% else %}{{ _('Paused') }}{% endif %}
+    {% if not reason %}{{ _('Running') }}
+    {% elif reason == 'space' %}{{ _('Paused: not enough free space') }}
+    {% elif reason == 'time' %}{{ _('Paused: outside the download time') }}
+    {% else %}{{ _('Paused') }}{% endif %}
+    {% if reason and status.active %}
+    <span class="status-label">{{ ngettext('%(num)d download still runs', '%(num)d downloads still run', status.active) }}</span>
+    {% endif %}
   </span>
   <span class="status-item">
     <span class="status-label">{{ _('Speed:') }}</span>
@@ -50,16 +57,19 @@
     {% if perms.STATUS %}
     {% if status.pause %}
     <button type="button" id="server-resume" class="button button-small button-primary"
-      hx-post="{{ url_for('fragments.server_action', action='resume') }}">{{ _('Resume Queue') }}</button>
+      title="{{ _('Queued downloads start again') }}"
+      hx-post="{{ url_for('fragments.server_action', action='resume') }}">{{ _('Start Queue') }}</button>
     {% else %}
     <button type="button" id="server-pause" class="button button-small"
+      title="{{ _('No new download starts, running downloads finish') }}"
       hx-post="{{ url_for('fragments.server_action', action='pause') }}">{{ _('Pause Queue') }}</button>
     {% endif %}
     {% endif %}
-    {% if perms.MODIFY %}
+    {% if perms.MODIFY and status.active %}
     <button type="button" id="server-stop" class="button button-small button-danger"
+      title="{{ _('Running downloads stop and continue when the queue is started') }}"
       hx-post="{{ url_for('fragments.server_action', action='stop') }}"
-      hx-confirm="{{ _('Abort all running downloads?') }}">{{ _('Abort Downloads') }}</button>
+      hx-confirm="{{ _('Stop the queue? Running downloads are stopped and queued again. They continue where they were when you start the queue.') }}">{{ _('Stop Queue') }}</button>
     {% endif %}
   </span>
 </section>

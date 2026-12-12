@@ -2901,6 +2901,20 @@
         }
       }
     },
+    "/api/stop_queue": {
+      "post": {
+        "summary": "Pauses the server and stops the running downloads. They are queued again and keep what they loaded, so they continue once the server is unpaused.",
+        "description": "Pauses the server and stops the running downloads. They are queued again and keep what they loaded, so they continue once the server is unpaused.",
+        "tags": [
+          "pyLoad REST"
+        ],
+        "responses": {
+          "200": {
+            "description": "No response"
+          }
+        }
+      }
+    },
     "/api/toggle_pause": {
       "post": {
         "summary": "Toggle pause state.",

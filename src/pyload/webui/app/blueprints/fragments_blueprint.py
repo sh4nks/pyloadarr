@@ -37,7 +37,7 @@ log = getLogger(APPID)
 SERVER_ACTIONS = {
     "pause": ("pause_server", "STATUS"),
     "resume": ("unpause_server", "STATUS"),
-    "stop": ("stop_all_downloads", "MODIFY"),
+    "stop": ("stop_queue", "MODIFY"),
     "toggle-reconnect": ("toggle_reconnect", "STATUS"),
     "toggle-proxy": ("toggle_proxy", "STATUS"),
     "restart": ("restart", "ADMIN"),

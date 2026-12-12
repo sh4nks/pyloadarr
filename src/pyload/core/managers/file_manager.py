@@ -834,6 +834,16 @@ class FileManager:
 
     @lock
     @change
+    def requeue_aborted(self, pyfiles: list[PyFile]) -> None:
+        """
+        queue aborted links again, with the name and progress they have.
+        """
+        for pyfile in pyfiles:
+            if pyfile.has_status("aborted"):
+                pyfile.set_status("queued")
+
+    @lock
+    @change
     def restart_failed(self) -> None:
         """
         restart all failed links.

@@ -354,6 +354,18 @@ def test_files_page_reports_a_missing_download_folder(user_client, storage_folde
     assert '<p class="notice">Download directory not found.</p>' in html
 
 
+def test_status_of_a_paused_queue_without_a_download_folder(
+    user_client, pyload_core, monkeypatch, storage_folder
+):
+    monkeypatch.setattr(pyload_core.thread_manager, "pause", True)
+    storage_folder.rmdir()
+
+    response = user_client.get("/fragments/status")
+
+    assert response.status_code == 200
+    assert 'id="server-resume"' in response.get_data(as_text=True)
+
+
 def test_files_page_requires_download_permission(list_only_client):
     assert list_only_client.get("/files").status_code == 403
 
