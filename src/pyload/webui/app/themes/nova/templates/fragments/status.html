@@ -21,14 +21,15 @@
   {%- endmacro %}
 
   {% set reason = pause_reason(status) %}
+  {% set downloads = running_downloads() %}
   <span id="queue-state" class="status-item">
     <span class="dot {% if status.download %}dot-on{% else %}dot-off{% endif %}"></span>
     {% if not reason %}{{ _('Running') }}
     {% elif reason == 'space' %}{{ _('Paused: not enough free space') }}
     {% elif reason == 'time' %}{{ _('Paused: outside the download time') }}
     {% else %}{{ _('Paused') }}{% endif %}
-    {% if reason and status.active %}
-    <span class="status-label">{{ ngettext('%(num)d download still runs', '%(num)d downloads still run', status.active) }}</span>
+    {% if reason and downloads %}
+    <span class="status-label">{{ ngettext('%(num)d download still runs', '%(num)d downloads still run', downloads) }}</span>
     {% endif %}
   </span>
   <span class="status-item">
@@ -77,7 +78,7 @@
       hx-post="{{ url_for('fragments.server_action', action='pause') }}">{{ _('Pause Queue') }}</button>
     {% endif %}
     {% endif %}
-    {% if perms.MODIFY and status.active %}
+    {% if perms.STATUS and perms.MODIFY and downloads %}
     <button type="button" id="server-stop" class="button button-small button-danger"
       title="{{ _('Running downloads stop and continue when the queue is started') }}"
       hx-post="{{ url_for('fragments.server_action', action='stop') }}"

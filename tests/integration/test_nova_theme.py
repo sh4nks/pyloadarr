@@ -398,14 +398,29 @@ def test_status_says_that_the_download_time_paused_the_queue(
     assert 'id="server-pause"' in html
 
 
+def _links_in_work(count):
+    from pyload.core.datatypes.pyfile import PyFile
+
+    return [
+        PyFile(
+            SimpleNamespace(cache={}), number, "", "s01e01.mkv", 0, 12, "", "", 1, 0
+        )
+        for number in range(count)
+    ]
+
+
+def _download_threads(count):
+    return [SimpleNamespace(active=pyfile) for pyfile in _links_in_work(count)]
+
+
 def test_paused_status_counts_the_downloads_that_still_run(
     user_client, pyload_core, monkeypatch
 ):
     manager = pyload_core.thread_manager
     monkeypatch.setattr(manager, "pause", True)
-    monkeypatch.setattr(manager, "processing_ids", lambda: [1])
+    monkeypatch.setattr(manager, "threads", _download_threads(1))
     one = user_client.get("/fragments/status").get_data(as_text=True)
-    monkeypatch.setattr(manager, "processing_ids", lambda: [1, 2])
+    monkeypatch.setattr(manager, "threads", _download_threads(2))
     two = user_client.get("/fragments/status").get_data(as_text=True)
     monkeypatch.setattr(manager, "pause", False)
     running = user_client.get("/fragments/status").get_data(as_text=True)
@@ -420,7 +435,7 @@ def test_stop_queue_is_offered_while_downloads_run(
 ):
     manager = pyload_core.thread_manager
     idle = user_client.get("/fragments/status").get_data(as_text=True)
-    monkeypatch.setattr(manager, "processing_ids", lambda: [1])
+    monkeypatch.setattr(manager, "threads", _download_threads(1))
     running = user_client.get("/fragments/status").get_data(as_text=True)
     monkeypatch.setattr(manager, "pause", True)
     paused = user_client.get("/fragments/status").get_data(as_text=True)
@@ -430,6 +445,45 @@ def test_stop_queue_is_offered_while_downloads_run(
     assert 'id="server-stop"' in paused
     assert 'hx-confirm="Stop the queue? Running downloads are stopped' in running
     assert "Abort Downloads" not in running
+
+
+def test_link_that_is_only_decrypted_or_extracted_is_no_running_download(
+    user_client, pyload_core, monkeypatch
+):
+    manager = pyload_core.thread_manager
+    decrypter = SimpleNamespace(get_active_files=lambda: _links_in_work(1))
+    monkeypatch.setattr(manager, "local_threads", [decrypter])
+    monkeypatch.setattr(manager, "pause", True)
+
+    html = user_client.get("/fragments/status").get_data(as_text=True)
+
+    assert '<b title="Active">1</b>' in html
+    assert _queue_state(html) == "Paused"
+    assert 'id="server-stop"' not in html
+
+
+@pytest.mark.parametrize("granted", ["MODIFY", "STATUS"])
+def test_stop_queue_needs_the_status_and_the_modify_permission(
+    list_only_client, app, pyload_core, monkeypatch, granted
+):
+    from pyload.core.api import Perms, Role
+
+    permission = Perms.LIST | Perms[granted]
+    with app.app_context():
+        pyload_core.api.set_user_permission("nova_list_only", permission, Role.USER)
+        may_call_the_api = pyload_core.api.is_authorized(
+            "stop_queue", {"role": Role.USER, "permission": permission}
+        )
+    monkeypatch.setattr(pyload_core.thread_manager, "threads", _download_threads(1))
+    calls = _record_calls(monkeypatch, pyload_core.api, "stop_queue")
+
+    html = list_only_client.get("/fragments/status").get_data(as_text=True)
+    response = list_only_client.post("/fragments/server/stop")
+
+    assert 'id="server-stop"' not in html
+    assert response.status_code == 403
+    assert calls == []
+    assert may_call_the_api is False
 
 
 @pytest.mark.parametrize(

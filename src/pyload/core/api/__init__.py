@@ -1155,7 +1155,7 @@ class Api:
         for pyfile in pyfiles:
             pyfile.abort_download()
 
-    @permission(Perms.MODIFY)
+    @permission(Perms.STATUS | Perms.MODIFY)
     @post
     def stop_queue(self) -> None:
         """

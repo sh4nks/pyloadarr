@@ -6,6 +6,7 @@ import flask
 import flask_themes2
 
 from pyload.core.datatypes.data import ServerStatus
+from pyload.core.datatypes.pyfile import PyFile
 from pyload.core.utils.web.check import is_loopback_address
 
 from .extensions import api
@@ -59,6 +60,14 @@ def pause_reason(status: ServerStatus) -> str | None:
     if space_left < api.get_config_value("general", "min_free_space"):
         return "space"
     return "user"
+
+
+def running_downloads() -> int:
+    #: status.active also counts the links that decrypter and addon threads work on
+    return sum(
+        isinstance(thread.active, PyFile)
+        for thread in api.pyload.thread_manager.threads
+    )
 
 
 def download_limits() -> dict[str, int]:

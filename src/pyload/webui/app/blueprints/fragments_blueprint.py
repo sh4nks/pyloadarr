@@ -37,13 +37,13 @@ bp = flask.Blueprint("fragments", __name__, url_prefix="/fragments")
 log = getLogger(APPID)
 
 SERVER_ACTIONS = {
-    "pause": ("pause_server", "STATUS"),
-    "resume": ("unpause_server", "STATUS"),
-    "stop": ("stop_queue", "MODIFY"),
-    "toggle-reconnect": ("toggle_reconnect", "STATUS"),
-    "toggle-proxy": ("toggle_proxy", "STATUS"),
-    "restart": ("restart", "ADMIN"),
-    "quit": ("kill", "ADMIN"),
+    "pause": ("pause_server", ["STATUS"]),
+    "resume": ("unpause_server", ["STATUS"]),
+    "stop": ("stop_queue", ["STATUS", "MODIFY"]),
+    "toggle-reconnect": ("toggle_reconnect", ["STATUS"]),
+    "toggle-proxy": ("toggle_proxy", ["STATUS"]),
+    "restart": ("restart", ["ADMIN"]),
+    "quit": ("kill", ["ADMIN"]),
 }
 
 SERVER_ACTION_MESSAGES = {
@@ -75,8 +75,8 @@ def server_action(action: str) -> ResponseReturnValue:
     if action not in SERVER_ACTIONS:
         flask.abort(404)
 
-    method_name, perm = SERVER_ACTIONS[action]
-    if not current_user.can(perm):
+    method_name, perms = SERVER_ACTIONS[action]
+    if not all(current_user.can(perm) for perm in perms):
         return "Forbidden", 403
 
     getattr(api, method_name)()

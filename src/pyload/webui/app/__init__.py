@@ -35,6 +35,7 @@ from .helpers import (
     download_limits,
     has_service,
     pause_reason,
+    running_downloads,
     render_template,
 )
 from .htmx import send_browser_to_login
@@ -120,6 +121,7 @@ def configure_template_filters(app: flask.Flask) -> None:
     app.jinja_env.globals["has_service"] = has_service
     app.jinja_env.globals["pause_reason"] = pause_reason
     app.jinja_env.globals["download_limits"] = download_limits
+    app.jinja_env.globals["running_downloads"] = running_downloads
 
 
 def configure_context_processors(app: flask.Flask) -> None:
