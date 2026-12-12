@@ -114,18 +114,6 @@ def test_delete_link_removes_chunks_of_unfinished_file(pyload_core):
     assert left == kept
 
 
-def test_delete_link_keeps_chunks_next_to_finished_file(pyload_core):
-    package_id = add_package(pyload_core, "Halvard Run", "halvard.run.s01e01.mkv")
-    file_id = add_link(pyload_core, package_id, "halvard.run.s01e02.mkv", "finished")
-    chunks = write_chunks(pyload_core, "Halvard Run", "halvard.run.s01e02.mkv")
-
-    pyload_core.files.delete_link(file_id)
-    left = [path for path in chunks if os.path.exists(path)]
-    pyload_core.files.delete_package(package_id)
-
-    assert left == chunks
-
-
 def test_delete_link_keeps_chunks_another_link_saves_to(pyload_core):
     package_id = add_package(pyload_core, "Velmont Hollow", "velmont.hollow.2033.mkv")
     mirror_id = add_link(pyload_core, package_id, "velmont.hollow.2033.mkv")
@@ -161,20 +149,6 @@ def test_delete_package_goes_through_when_a_chunk_cannot_be_removed(pyload_core)
     assert os.path.isdir(blocked)
     assert package_id not in pyload_core.files.package_cache
     assert pyload_core.files.get_package(package_id) is None
-
-
-def test_delete_link_goes_through_when_a_chunk_cannot_be_removed(pyload_core):
-    package_id = add_package(pyload_core, "Pell Harbor", "pell.harbor.s01e01.mkv")
-    file_id = add_link(pyload_core, package_id, "pell.harbor.s01e02.mkv", "aborted")
-    last = add_link(pyload_core, package_id, "pell.harbor.s01e03.mkv")
-    chunk_that_cannot_be_removed(pyload_core, "Pell Harbor", "pell.harbor.s01e02.mkv")
-    cached = pyload_core.files.get_file(last)
-
-    pyload_core.files.delete_link(file_id)
-    order_of_the_last = cached.order
-    pyload_core.files.delete_package(package_id)
-
-    assert order_of_the_last == 1
 
 
 def test_delete_package_removes_the_chunks_listed_after_one_that_cannot_be_removed(

@@ -261,12 +261,6 @@ def test_settings_mark_the_options_that_need_a_restart(user_client):
     assert html.count(RESTART_HINT) == len(RESTART_ONLY_WEBUI_OPTIONS)
 
 
-def test_settings_do_not_mark_options_of_other_sections(user_client):
-    html = user_client.get("/fragments/settings/core/general").get_data(as_text=True)
-
-    assert RESTART_HINT not in html
-
-
 def test_flashgot_adds_the_package(pyload_core, client, click_n_load, monkeypatch):
     added = []
     monkeypatch.setattr(

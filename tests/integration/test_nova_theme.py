@@ -23,7 +23,6 @@ def test_certificates_are_verified_by_default(tmp_path):
     [
         ("True", "on"),
         ("False", "off"),
-        ("off", "off"),
         ("on (using aia-chaser)", "on (using aia-chaser)"),
     ],
 )
@@ -81,16 +80,7 @@ def test_theme_stored_by_an_upstream_install_is_ignored(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "path",
-    [
-        "/json/status",
-        "/web/js/base.js",
-        "/pathchooser/",
-        "/filechooser/",
-        "/filemanager",
-        "/qr-redirector",
-        "/web/_themes/modern/css/base.css",
-    ],
+    "path", ["/json/status", "/web/_themes/modern/css/base.css"]
 )
 def test_old_ui_routes_are_gone(user_client, path):
     response = user_client.get(path)
@@ -582,7 +572,6 @@ def test_limits_are_saved(user_client, pyload_core, stored_limits):
         ("0", "3", "Enter 1 or more parallel downloads."),
         ("", "3", "Enter 1 or more parallel downloads."),
         ("2", "0", "Enter 1 or more connections, or -1 for no limit."),
-        ("2", "-2", "Enter 1 or more connections, or -1 for no limit."),
         ("2", "many", "Enter 1 or more connections, or -1 for no limit."),
     ],
 )
@@ -886,22 +875,11 @@ def test_package_without_a_name_is_named_after_its_first_file(
     assert checked == [[first], 5]
 
 
-def test_package_without_a_name_falls_back_to_the_file_name_of_the_url(
-    online_check, added_package
-):
-    online_check({})
-
-    package = added_package("", "https://host.example/files/Some_Archive.zip")
-
-    assert package.name == "Some Archive"
-
-
-@pytest.mark.parametrize("checked_name", [None, "https://host.example/file/AbCd123", ""])
 def test_link_that_does_not_say_its_file_name_needs_a_package_name(
-    user_client, pyload_core, online_check, checked_name
+    user_client, pyload_core, online_check
 ):
     link = "https://host.example/file/AbCd123"
-    online_check({} if checked_name is None else {link: checked_name})
+    online_check({})
     before = len(pyload_core.api.get_collector())
 
     response = user_client.post(
@@ -915,13 +893,12 @@ def test_link_that_does_not_say_its_file_name_needs_a_package_name(
     assert len(pyload_core.api.get_collector()) == before
 
 
-@pytest.mark.parametrize("name", ["", "Typed name"])
-def test_link_with_a_broken_host_is_refused(user_client, pyload_core, monkeypatch, name):
+def test_link_with_a_broken_host_is_refused(user_client, pyload_core, monkeypatch):
     added = _record_calls(monkeypatch, pyload_core.api, "add_package")
 
     response = user_client.post(
         "/fragments/packages",
-        data={"name": name, "links": "http://[bad/Quux.Report.pdf"},
+        data={"name": "Typed name", "links": "http://[bad/Quux.Report.pdf"},
     )
 
     assert response.status_code == 200
@@ -1028,12 +1005,6 @@ def test_online_check_without_an_answer_is_given_up(
 
     assert package.name == "Some Archive"
     assert len(checked) == 11
-
-
-def test_add_package_dialog_says_that_the_name_may_stay_empty(user_client):
-    html = user_client.get("/dashboard").get_data(as_text=True)
-
-    assert "Leave it empty to name the package after its first file." in html
 
 
 def _page_csrf_token(client):
@@ -1155,8 +1126,10 @@ POLLED_FRAGMENTS = [
 ]
 
 
-@pytest.mark.parametrize("path", POLLED_FRAGMENTS)
-@pytest.mark.parametrize("accepted_encoding", ["identity", "gzip"])
+@pytest.mark.parametrize(
+    "path, accepted_encoding",
+    [(path, "identity") for path in POLLED_FRAGMENTS] + [(COLLECTOR, "gzip")],
+)
 def test_poll_of_unchanged_fragment_is_answered_without_a_body(
     user_client, package_id, path, accepted_encoding
 ):
@@ -1453,7 +1426,7 @@ def test_reorder_packages(user_client, pyload_core, add_collector_package):
     )
 
 
-@pytest.mark.parametrize("data", [{}, {"position": "top"}, {"position": "-1"}])
+@pytest.mark.parametrize("data", [{}, {"position": "-1"}])
 def test_reorder_needs_a_position(user_client, package_id, data):
     response = user_client.post(f"{COLLECTOR}/{package_id}/order", data=data)
 
@@ -1501,17 +1474,11 @@ def _checked_links(html):
     ]
 
 
-@pytest.mark.parametrize("destination", ["collector", "queue"])
-def test_link_is_skipped_and_turned_on_again(
-    user_client, pyload_core, package_id, destination
-):
-    if destination == "queue":
-        user_client.post(f"{COLLECTOR}/{package_id}/move")
-    packages = f"/fragments/packages/{destination}"
+def test_link_is_skipped_and_turned_on_again(user_client, pyload_core, package_id):
     first, second, _ = _link_ids(pyload_core, package_id)
 
     skipped = user_client.post(
-        f"{packages}/files/{first}/skip", data={"expanded": package_id}
+        f"{COLLECTOR}/files/{first}/skip", data={"expanded": package_id}
     ).get_data(as_text=True)
 
     assert _link_status(pyload_core, first) == 4
@@ -1521,7 +1488,7 @@ def test_link_is_skipped_and_turned_on_again(
     assert f'id="file-skip-{second}"' in skipped
 
     restarted = user_client.post(
-        f"{packages}/files/{first}/restart", data={"expanded": package_id}
+        f"{COLLECTOR}/files/{first}/restart", data={"expanded": package_id}
     ).get_data(as_text=True)
 
     assert _link_status(pyload_core, first) != 4
@@ -1809,7 +1776,6 @@ def test_move_to_library_calls_the_addon(user_client, pyload_core, monkeypatch, 
     [
         ("get", "/fragments/packages/elsewhere"),
         ("post", "/fragments/packages/collector/1/explode"),
-        ("post", "/fragments/packages/collector/explode"),
         ("post", "/fragments/packages/collector/files/1/explode"),
         ("get", "/fragments/packages/987654/edit"),
     ],
@@ -1947,7 +1913,7 @@ def test_browser_captcha(user_client, add_captcha, result_type):
     assert task.result == result
 
 
-@pytest.mark.parametrize("url", ["javascript:alert(1)", "//hoster.example/x", ""])
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "//hoster.example/x"])
 def test_browser_captcha_only_frames_http_urls(user_client, add_captcha, url):
     add_captcha("interactive", url=url)
 

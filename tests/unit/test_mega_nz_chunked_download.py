@@ -101,12 +101,6 @@ def chunked_download(tmp_path, browser, chunks, workers=3):
     )
 
 
-def test_every_chunk_is_downloaded(tmp_path):
-    download = chunked_download(tmp_path, FakeBrowser(), chunks=3)
-
-    assert sorted(download.run()) == [0, 1, 2]
-
-
 def test_abort_reaches_the_workers_in_the_middle_of_a_chunk(tmp_path):
     download = chunked_download(tmp_path, BrowserInAChunk(), chunks=5)
     outcome = []

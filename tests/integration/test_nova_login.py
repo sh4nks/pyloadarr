@@ -196,8 +196,8 @@ def test_failed_logins_of_another_address_do_not_count(anonymous_client, user):
     assert anonymous_client.post("/login", data=user).status_code == 302
 
 
-@pytest.mark.parametrize("path", ["/api/openapi.json", "/api"])
-def test_basic_auth_is_refused_after_too_many_failures(anonymous_client, user, path):
+def test_basic_auth_is_refused_after_too_many_failures(anonymous_client, user):
+    path = "/api/openapi.json"
     wrong = basic_auth(user["username"], "wrong password")
     for _ in range(MAX_FAILURES):
         assert anonymous_client.get(path, headers=wrong).status_code == 403

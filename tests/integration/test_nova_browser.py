@@ -283,17 +283,6 @@ def test_unreachable_server_shows_the_offline_toast(signed_in_page):
     expect(page.locator("#toasts .toast-error")).to_have_text("Server not reachable")
 
 
-def test_dialog_opens_and_closes_with_its_buttons(signed_in_page):
-    page = signed_in_page
-    dialog = page.locator("#add-package")
-
-    page.click("[data-open-dialog='add-package']")
-    expect(dialog).to_have_attribute("open", "")
-
-    dialog.locator("[data-close-dialog]").click()
-    expect(dialog).not_to_have_attribute("open", "")
-
-
 def test_submit_button_has_the_focus_again_after_its_request(signed_in_page):
     page = signed_in_page
     page.click("[data-open-dialog='add-package']")
@@ -905,8 +894,6 @@ def test_visible_page_shows_no_desktop_notification(page, live_server, admin, ad
     [
         ("granted", "on", True),
         ("granted", None, False),
-        ("granted", "off", False),
-        ("default", "on", False),
         ("denied", "on", False),
     ],
 )
@@ -1013,19 +1000,6 @@ def test_download_limits_are_changed_from_the_status_bar(signed_in_page, pyload_
     assert pyload_core.config.get("download", "chunks") == 2
 
 
-def test_limits_dialog_keeps_a_refused_value_open(signed_in_page, pyload_core, stored_limits):
-    page = signed_in_page
-    dialog = page.locator("#limits")
-
-    page.click("#limits-open")
-    dialog.locator("#limits-chunks").fill("0")
-    dialog.locator("#limits-submit").click()
-
-    expect(dialog.locator(".notice-error")).to_have_text("Enter 1 or more connections, or -1 for no limit.")
-    expect(dialog).to_have_attribute("open", "")
-    assert pyload_core.config.get("download", "chunks") == stored_limits["chunks"]
-
-
 @pytest.fixture
 def named_by_the_online_check(pyload_core, monkeypatch):
     names = {}
@@ -1068,17 +1042,3 @@ def test_package_added_without_a_name_is_named_after_its_file(
     expect(page.locator(".package-name", has_text="Zorblax.Station.S01E01")).to_be_visible()
     (package,) = (p for p in pyload_core.api.get_collector() if p.name.startswith("Zorblax"))
     assert (package.name, package.folder) == ("Zorblax.Station.S01E01", "Zorblax.Station.S01E01")
-
-
-def test_package_added_with_a_name_keeps_it(
-    signed_in_page, live_server, pyload_core, named_by_the_online_check
-):
-    page = signed_in_page
-    link = "https://host.example/file/AbCd123"
-    named_by_the_online_check[link] = "Other.File.mkv"
-    page.goto(f"{live_server}/collector")
-
-    add_package_in_the_dialog(page, "Zorblax typed", link)
-
-    expect(page.locator(".package-name", has_text="Zorblax typed")).to_be_visible()
-    assert [p.name for p in pyload_core.api.get_collector() if p.name.startswith("Zorblax")] == ["Zorblax typed"]

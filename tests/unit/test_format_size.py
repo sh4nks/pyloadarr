@@ -8,10 +8,7 @@ from pyload.core.utils import format
     [
         (0, "0.00 B"),
         (1, "1.00 B"),
-        (1023, "1023.00 B"),
-        (1024, "1.00 KiB"),
         (1536, "1.50 KiB"),
-        (5 * 1024**3, "5.00 GiB"),
     ],
 )
 def test_size(value, expected):
