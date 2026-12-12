@@ -723,8 +723,12 @@ class MegaChunkedDownload:
         try:
             self.plugin.pyfile.set_status("downloading")
 
-            # Wait until all tasks processed
-            pending_queue.join()
+            # Wait until all tasks processed. A worker looks for an abort only
+            # between two chunks, so the download it is in has to be told.
+            while any(worker.is_alive() for worker in workers):
+                if self.plugin.pyfile.abort:
+                    self.aggregated_dl.abort_all()
+                time.sleep(0.1)
 
             if self.plugin.pyfile.abort:
                 raise Abort
@@ -749,7 +753,7 @@ class MegaChunkedDownload:
 class MegaCoNz(BaseDownloader):
     __name__ = "MegaCoNz"
     __type__ = "downloader"
-    __version__ = "0.61"
+    __version__ = "0.62"
     __status__ = "testing"
 
     __pattern__ = r"https?://(?:www\.)?mega(?:\.co)?\.nz/(?:file/(?P<ID1>[\w^_]+)#(?P<K1>[\w\-,=]+)|folder/(?P<ID2>[\w^_]+)#(?P<K2>[\w\-,=]+)/file/(?P<NID>[\w^_]+)|#!(?P<ID3>[\w^_]+)!(?P<K3>[\w\-,=]+))"

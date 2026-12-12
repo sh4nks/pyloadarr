@@ -3,6 +3,8 @@ import re
 import shutil
 from pathlib import Path
 
+from pyload.core.utils import fs
+
 from ..base.addon import BaseAddon, threaded
 
 
@@ -13,6 +15,24 @@ def spaced(title):
 def series_key(title):
     without_year = re.sub(r"\(?(19|20)\d{2}\)?$", "", title)
     return re.sub(r"[\W_]+", "", without_year).casefold()
+
+
+def is_archive(name):
+    return re.search(r"\.(rar|r\d\d|zip|7z|\d{3}|tar|gz|bz2|xz)$", name, re.I)
+
+
+def is_video(name):
+    return re.search(r"\.(mkv|mp4|avi|m4v|mov|ts|m2ts|wmv|webm)$", name, re.I)
+
+
+def is_partial(name):
+    return re.search(r"\.(chunk\d+|chunks|crypted|mega_chunks)$", name)
+
+
+def is_download_of(name, link):
+    #: MegaCoNz names a link `<file>.crypted` until the file is decrypted
+    download = link.removesuffix(".crypted")
+    return name == download or name.startswith(download + ".")
 
 
 def guess_season(name):
@@ -52,25 +72,22 @@ def season_folder(series, season, style):
     return series / style.replace("01", f"{int(season):02d}")
 
 
-def plan_moves(source, name, shows, movies, season_style):
+def plan_moves(source, name, shows, movies, season_style, downloading=()):
     """
-    Returns (file, new path) for the files of a package folder. Archives stay
-    where they are, and so does everything if the package has no video or its
-    kind has no library folder.
+    Returns (file, new path) for the files of a package folder. Archives, partial
+    files and the files of the links in `downloading` stay where they are, and so
+    does everything if the package has no video or its kind has no library folder.
     """
     files = [
         path
         for path in sorted(source.rglob("*"))
         if path.is_file()
-        and not re.search(r"\.(rar|r\d\d|zip|7z|\d{3}|tar|gz|bz2|xz)$", path.name, re.I)
+        and not is_archive(path.name)
+        and not is_partial(path.name)
+        and not any(is_download_of(path.name, link) for link in downloading)
     ]
     videos = sorted(
-        (
-            path
-            for path in files
-            if path.suffix.lower()
-            in {".mkv", ".mp4", ".avi", ".m4v", ".mov", ".ts", ".m2ts", ".wmv", ".webm"}
-        ),
+        (path for path in files if is_video(path.name)),
         key=lambda path: path.stat().st_size,
         reverse=True,
     )
@@ -130,6 +147,12 @@ class MediaLibrary(BaseAddon):
         ("shows", "folder", "Folder for series (empty: do not move them)", ""),
         ("movies", "folder", "Folder for movies (empty: do not move them)", ""),
         (
+            "per_episode",
+            "bool",
+            "Move each episode once it is downloaded (off: once its package is complete)",
+            True,
+        ),
+        (
             "season_folder",
             "Season 01;S01;As in the file name",
             "Name of new season folders",
@@ -142,11 +165,17 @@ class MediaLibrary(BaseAddon):
     __authors__ = [("Peter Justin", "")]
 
     def init(self):
+        #: The `download_finished` event comes after every addon has seen the file
         self.event_map = {
             "archive_processed": "archive_processed",
+            "download_finished": "file_finished",
             "package_extract_failed": "package_extract_failed",
         }
         self.extract_failed = set()
+
+    def file_finished(self, pyfile):
+        if self.config.get("per_episode") and is_video(pyfile.name):
+            self.move_package(pyfile.package(), episode=pyfile.id)
 
     def package_finished(self, pypack):
         #: ExtractArchive reports every package with `archive_processed` once it is done
@@ -166,7 +195,7 @@ class MediaLibrary(BaseAddon):
             self.move_package(pypack)
 
     @threaded
-    def move_package(self, pypack):
+    def move_package(self, pypack, episode=None):
         shows = self.config.get("shows")
         movies = self.config.get("movies")
         for library in (shows, movies):
@@ -182,31 +211,51 @@ class MediaLibrary(BaseAddon):
             )
             return
 
+        downloading = []
+        if episode is not None:
+            links = pypack.get_children()
+            if any(is_archive(link["name"]) for link in links.values()):
+                return
+            #: Which video of a movie is the main one shows once all of them are there
+            movies = ""
+            #: The link of the episode itself is marked as finished after its event
+            downloading = [
+                fs.safename(link["name"])
+                for fid, link in links.items()
+                if fid != episode and link["status"] not in (0, 4)
+            ]
+
         storage_folder = self.pyload.config.get("general", "storage_folder")
         source = Path(storage_folder, pypack.folder)
-        moves = plan_moves(
-            source, pypack.name, shows, movies, self.config.get("season_folder")
-        )
-        if not moves:
-            self.log_info(self._("Nothing to move: {}").format(pypack.name))
-            return
-
         moved = []
-        try:
-            for path, new_path in moves:
-                if new_path.exists():
-                    self.log_warning(self._("Already exists: {}").format(new_path))
-                    continue
-                new_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(path, new_path)
-                moved.append(new_path)
+        with self.lock:
+            moves = plan_moves(
+                source,
+                pypack.name,
+                shows,
+                movies,
+                self.config.get("season_folder"),
+                downloading,
+            )
+            try:
+                for path, new_path in moves:
+                    if new_path.exists():
+                        self.log_warning(self._("Already exists: {}").format(new_path))
+                        continue
+                    new_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(path, new_path)
+                    moved.append(new_path)
 
-            for root, _, _ in os.walk(source, topdown=False):
-                if not os.listdir(root):
-                    os.rmdir(root)
+                if moves:
+                    for root, _, _ in os.walk(source, topdown=False):
+                        if Path(root) != source and not os.listdir(root):
+                            os.rmdir(root)
+                #: The next download of an unfinished package still needs its folder
+                if episode is None and source.is_dir() and not os.listdir(source):
+                    os.rmdir(source)
 
-        except OSError as exc:
-            self.log_error(self._("Could not move {}").format(pypack.name), exc)
+            except OSError as exc:
+                self.log_error(self._("Could not move {}").format(pypack.name), exc)
 
         if moved:
             self.log_info(
@@ -214,3 +263,5 @@ class MediaLibrary(BaseAddon):
                     pypack.name, os.path.commonpath([path.parent for path in moved])
                 )
             )
+        elif episode is None and not moves and source.is_dir():
+            self.log_info(self._("Nothing to move: {}").format(pypack.name))

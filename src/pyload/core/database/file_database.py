@@ -504,6 +504,27 @@ class FileDatabaseMethods:
         return [r[0] for r in self.c]
 
     @style.queue
+    def get_unfinished_names(self, pid):
+        """
+        return names of unfinished links in a package, without the names a link of
+        another package saves into the same folder.
+        """
+        self.c.execute(
+            """
+            SELECT l.name FROM links as l
+            INNER JOIN packages as p ON l.package=p.id
+            WHERE p.id=? AND l.status NOT IN (0, 4)
+            AND NOT EXISTS(
+                SELECT 1 FROM links as o
+                INNER JOIN packages as op ON o.package=op.id
+                WHERE op.id!=p.id AND op.folder=p.folder AND o.name=l.name
+            )
+            """,
+            (str(pid),),
+        )
+        return [r[0] for r in self.c]
+
+    @style.queue
     def delete_finished(self):
         with self.conn:  # ensure atomic operation
             self.c.execute("DELETE FROM links WHERE status IN (0,4)")

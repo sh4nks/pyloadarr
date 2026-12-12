@@ -330,9 +330,15 @@ class BaseDownloader(BaseHoster):
         )
         self.check_status()
 
-        newname = self._download(
-            dl_url, dl_filename, get, post, referrer, cookies, disposition, resume, chunks
-        )
+        dl_name = self.pyfile.name
+        try:
+            newname = self._download(
+                dl_url, dl_filename, get, post, referrer, cookies, disposition, resume, chunks
+            )
+        except Exception:
+            #: partial data stays on disk under the name the download started with
+            self.pyfile.name = dl_name
+            raise
 
         if disposition and newname:
             self.pyfile.name = newname

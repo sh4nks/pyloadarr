@@ -290,7 +290,7 @@ class ThreadManager:
 
         occupied_plugins = sorted(over_limit_plugins + long_waiting_plugins + non_parallel_plugins)
         occupied_plugins = tuple(set(occupied_plugins))  # remove duplicates
-        job = self.pyload.files.get_job(occupied_plugins)
+        job = self.pyload.files.get_job(occupied_plugins) or self.pyload.files.get_decrypt_job()
         if job:
             try:
                 job.init_plugin()

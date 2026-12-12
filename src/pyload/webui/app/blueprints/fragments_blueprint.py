@@ -235,6 +235,23 @@ def extract_package(api: Api, package_id: int) -> None:
     api.service_call("ExtractArchive.extract_package", [package_id])
 
 
+def delete_packages(api: Api, package_ids: list[int], destination: str) -> None:
+    #: A delete waits for a running download with the lock every list needs
+    api.stop_downloads(
+        [
+            download.fid
+            for download in api.status_downloads()
+            if download.package_id in package_ids
+        ]
+    )
+    api.delete_packages(package_ids)
+
+
+def delete_link(api: Api, file_id: int) -> None:
+    api.stop_downloads([file_id])
+    api.delete_files([file_id])
+
+
 LIST_ACTIONS = {
     "delete-finished": Action(
         "DELETE", lambda api: api.delete_finished(), _l("Finished links removed")
@@ -262,11 +279,7 @@ PACKAGE_ACTIONS = {
         ),
         _l("Moved"),
     ),
-    "delete": Action(
-        "DELETE",
-        lambda api, package_ids, destination: api.delete_packages(package_ids),
-        _l("Deleted"),
-    ),
+    "delete": Action("DELETE", delete_packages, _l("Deleted")),
 }
 
 SINGLE_PACKAGE_ACTIONS = {
@@ -280,7 +293,7 @@ SINGLE_PACKAGE_ACTIONS = {
 
 FILE_ACTIONS = {
     "restart": Action("MODIFY", lambda api, file_id: api.restart_files([file_id])),
-    "delete": Action("DELETE", lambda api, file_id: api.delete_files([file_id])),
+    "delete": Action("DELETE", delete_link),
     "order": Action(
         "MODIFY", lambda api, file_id: api.order_file(file_id, requested_position())
     ),

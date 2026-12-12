@@ -1,3 +1,5 @@
+import os
+import re
 from itertools import chain
 from threading import RLock
 from typing import Any, Callable, Optional, Union
@@ -5,6 +7,7 @@ from typing import Any, Callable, Optional, Union
 from ..datatypes.enums import Destination
 from ..datatypes.pyfile import PyFile
 from ..datatypes.pypackage import PyPackage
+from ..utils import fs
 from ..utils.struct.lock import lock
 from .event_manager import InsertEvent, RemoveEvent, UpdateEvent
 
@@ -188,7 +191,9 @@ class FileManager:
                 pyfile.abort_download()
                 pyfile.release()
 
+        unfinished = self.pyload.db.get_unfinished_names(id)
         self.pyload.db.delete_package(p)
+        self._remove_chunks(p.folder, unfinished)
         self.pyload.event_manager.add_event(e)
         self.pyload.addon_manager.dispatch_event("package_deleted", id)
 
@@ -200,6 +205,21 @@ class FileManager:
             if pack.queue == queue and pack.order > oldorder:
                 pack.order -= 1
                 pack.notify_change()
+
+    def _remove_chunks(self, folder: str, names: list[str]) -> None:
+        storage_folder = self.pyload.config.get("general", "storage_folder")
+        dl_folder = fs.safejoin(storage_folder, folder)
+        if not names or not os.path.isdir(dl_folder):
+            return
+
+        dl_names = {fs.safename(name) for name in names}
+        for entry in os.listdir(dl_folder):
+            #: MegaCoNz downloads each of its chunks in chunks and keeps a record of them
+            partial = re.fullmatch(
+                r"(.+?)(\.chunk\d+)*\.(chunk\d+|chunks|mega_chunks)", entry
+            )
+            if partial and partial[1] in dl_names:
+                os.remove(os.path.join(dl_folder, entry))
 
     # ----------------------------------------------------------------------
     @lock
@@ -223,7 +243,13 @@ class FileManager:
         if id in self.cache:
             del self.cache[id]
 
+        unfinished = self.pyload.db.get_unfinished_names(pid)
         self.pyload.db.delete_link(f)
+        #: another link of the package may save under the same name
+        remaining = self.pyload.db.get_unfinished_names(pid)
+        self._remove_chunks(
+            f.package().folder, [name for name in unfinished if name not in remaining]
+        )
 
         self.pyload.event_manager.add_event(e)
 

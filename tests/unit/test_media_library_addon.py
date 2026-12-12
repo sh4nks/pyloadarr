@@ -1,6 +1,10 @@
+import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 
-from pyload.plugins.addons.MediaLibrary import guess_season, plan_moves
+from pyload.plugins.addons.MediaLibrary import MediaLibrary, guess_season, plan_moves
 
 
 @pytest.fixture
@@ -163,6 +167,23 @@ def test_archives_stay_in_the_download_folder(folders):
     }
 
 
+@pytest.mark.parametrize(
+    "leftover",
+    [
+        "Show.S01E02.mkv.chunk0",
+        "Show.S01E02.mkv.chunks",
+        "Show.S01E02.mkv.crypted",
+        "Show.S01E02.mkv.crypted.chunk3",
+        "Show.S01E02.mkv.crypted.chunk3.chunk0",
+        "Show.S01E02.mkv.crypted.mega_chunks",
+    ],
+)
+def test_partial_files_stay_in_the_download_folder(folders, leftover):
+    assert planned(folders, "Show.S01", ["Show.S01E01.mkv", leftover]) == {
+        "Show.S01E01.mkv": "shows/Show/Season 01/Show.S01E01.mkv"
+    }
+
+
 def test_package_without_a_video_is_left_alone(folders):
     assert planned(folders, "Some.Show.S01E01", ["show.part1.rar", "show.nfo"]) == {}
 
@@ -173,3 +194,144 @@ def test_package_without_a_video_is_left_alone(folders):
 )
 def test_kind_without_a_library_folder_is_left_alone(folders, name, unset):
     assert planned(folders, name, [f"{name}.mkv"], **{unset: ""}) == {}
+
+
+@pytest.fixture
+def addon(folders):
+    addon = MediaLibrary.__new__(MediaLibrary)
+    addon.pyload = SimpleNamespace(
+        adm=SimpleNamespace(start_thread=lambda func, *args, **kwargs: func(*args, **kwargs)),
+        config=SimpleNamespace(
+            get=lambda section, option: str(folders / "downloads"),
+            get_plugin=lambda plugin, option: False,
+        ),
+        log=Mock(),
+    )
+    addon._ = str
+    addon.lock = threading.Lock()
+    addon.config = {
+        "shows": str(folders / "shows"),
+        "movies": str(folders / "movies"),
+        "season_folder": "Season 01",
+        "per_episode": True,
+    }
+    return addon
+
+
+def downloading(folders, name, files, links, done=()):
+    package(folders, name, files)
+    children = {
+        fid: {"name": link, "status": 0 if link in done else 12}
+        for fid, link in enumerate(links)
+    }
+    return SimpleNamespace(name=name, folder=name, get_children=lambda: children)
+
+
+def finished(pypack, file):
+    fid = next(fid for fid, link in pypack.get_children().items() if link["name"] == file)
+    return SimpleNamespace(id=fid, name=file, package=lambda: pypack)
+
+
+def tree(folders):
+    return sorted(str(path.relative_to(folders)) for path in folders.rglob("*") if path.is_file())
+
+
+def test_episode_is_moved_while_its_package_is_unfinished(folders, addon):
+    files = ["Show.S01E01.mkv", "Show.S01E02.mkv.chunk0", "Show.S01E02.mkv.chunks"]
+    pypack = downloading(folders, "Show.S01", files, ["Show.S01E01.mkv", "Show.S01E02.mkv"])
+
+    addon.file_finished(finished(pypack, "Show.S01E01.mkv"))
+
+    assert tree(folders) == [
+        "downloads/Show.S01/Show.S01E02.mkv.chunk0",
+        "downloads/Show.S01/Show.S01E02.mkv.chunks",
+        "shows/Show/Season 01/Show.S01E01.mkv",
+    ]
+
+
+def test_files_of_a_running_download_stay_in_the_download_folder(folders, addon):
+    files = [
+        "Show.S01E01.mkv",
+        "Show.S01E02.mkv",
+        "Show.S01E02.mkv.crypted",
+        "Show.S01E02.mkv.crypted.mega_chunks",
+        "Show.S01E03.mkv",
+        "Show.S01E03.mkv.chunk0",
+    ]
+    links = ["Show.S01E01.mkv", "Show.S01E02.mkv.crypted", "Show.S01E03.mkv"]
+    pypack = downloading(folders, "Show.S01", files, links)
+
+    addon.file_finished(finished(pypack, "Show.S01E01.mkv"))
+
+    assert tree(folders) == [
+        "downloads/Show.S01/Show.S01E02.mkv",
+        "downloads/Show.S01/Show.S01E02.mkv.crypted",
+        "downloads/Show.S01/Show.S01E02.mkv.crypted.mega_chunks",
+        "downloads/Show.S01/Show.S01E03.mkv",
+        "downloads/Show.S01/Show.S01E03.mkv.chunk0",
+        "shows/Show/Season 01/Show.S01E01.mkv",
+    ]
+
+
+def test_file_of_a_running_download_is_found_by_its_name_on_disk(folders, addon):
+    files = ["Show.S01E01.mkv", "Show Part Two S01E02.mkv"]
+    links = ["Show.S01E01.mkv", "Show: Part Two? S01E02.mkv"]
+    pypack = downloading(folders, "Show.S01", files, links)
+
+    addon.file_finished(finished(pypack, "Show.S01E01.mkv"))
+
+    assert tree(folders) == [
+        "downloads/Show.S01/Show Part Two S01E02.mkv",
+        "shows/Show/Season 01/Show.S01E01.mkv",
+    ]
+
+
+def test_episode_takes_the_files_of_finished_links_along(folders, addon):
+    files = ["Show.S01E01.mkv", "Show.S01E02.mkv", "Show.S01E02.de.srt"]
+    pypack = downloading(folders, "Show.S01", files, files, done=["Show.S01E01.mkv"])
+
+    addon.file_finished(finished(pypack, "Show.S01E02.mkv"))
+
+    assert tree(folders) == [
+        "downloads/Show.S01/Show.S01E02.de.srt",
+        "shows/Show/Season 01/Show.S01E01.mkv",
+        "shows/Show/Season 01/Show.S01E02.mkv",
+    ]
+
+
+def test_emptied_package_folder_stays_until_the_package_is_complete(folders, addon):
+    pypack = downloading(folders, "Show.S01", ["Show.S01E01.mkv"], ["Show.S01E01.mkv"])
+
+    addon.file_finished(finished(pypack, "Show.S01E01.mkv"))
+    assert (folders / "downloads" / "Show.S01").is_dir()
+
+    addon.package_finished(pypack)
+    assert not (folders / "downloads" / "Show.S01").exists()
+
+
+def test_episode_waits_for_its_package_if_a_link_is_an_archive(folders, addon):
+    links = ["Show.S01E01.mkv", "Show.S01E02.part1.rar"]
+    pypack = downloading(folders, "Show.S01", ["Show.S01E01.mkv"], links)
+
+    addon.file_finished(finished(pypack, "Show.S01E01.mkv"))
+
+    assert tree(folders) == ["downloads/Show.S01/Show.S01E01.mkv"]
+
+
+def test_episode_waits_for_its_package_if_the_setting_is_off(folders, addon):
+    addon.config["per_episode"] = False
+    pypack = downloading(folders, "Show.S01", ["Show.S01E01.mkv"], ["Show.S01E01.mkv"])
+
+    addon.file_finished(finished(pypack, "Show.S01E01.mkv"))
+
+    assert tree(folders) == ["downloads/Show.S01/Show.S01E01.mkv"]
+
+
+def test_movie_waits_for_its_package(folders, addon):
+    name = "Some.Movie.2020.1080p"
+    links = [f"{name}.mkv", "some.movie-sample.mkv"]
+    pypack = downloading(folders, name, ["some.movie-sample.mkv"], links)
+
+    addon.file_finished(finished(pypack, "some.movie-sample.mkv"))
+
+    assert tree(folders) == [f"downloads/{name}/some.movie-sample.mkv"]

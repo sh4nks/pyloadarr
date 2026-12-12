@@ -4,6 +4,8 @@ import os
 import re
 import time
 from html import unescape
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -1052,6 +1054,36 @@ def test_file_actions(user_client, pyload_core, monkeypatch, package_id):
     calls = _record_calls(monkeypatch, pyload_core.api, "restart_files")
     assert user_client.post(f"{COLLECTOR}/files/{second}/restart").status_code == 200
     assert calls == [([second],)]
+
+
+def test_delete_stops_the_download_of_a_link_first(
+    user_client, pyload_core, monkeypatch, package_id
+):
+    link_id = _link_ids(pyload_core, package_id)[0]
+    api = Mock()
+    monkeypatch.setattr(pyload_core.api, "stop_downloads", api.stop_downloads)
+    monkeypatch.setattr(pyload_core.api, "delete_files", api.delete_files)
+
+    user_client.post(f"{COLLECTOR}/files/{link_id}/delete")
+
+    assert api.mock_calls == [call.stop_downloads([link_id]), call.delete_files([link_id])]
+
+
+def test_delete_stops_the_downloads_of_the_packages_first(
+    user_client, pyload_core, monkeypatch, package_id
+):
+    downloads = [
+        SimpleNamespace(fid=7, package_id=package_id),
+        SimpleNamespace(fid=8, package_id=package_id + 1),
+    ]
+    api = Mock()
+    monkeypatch.setattr(pyload_core.api, "status_downloads", lambda: downloads)
+    monkeypatch.setattr(pyload_core.api, "stop_downloads", api.stop_downloads)
+    monkeypatch.setattr(pyload_core.api, "delete_packages", api.delete_packages)
+
+    user_client.post(f"{COLLECTOR}/{package_id}/delete")
+
+    assert api.mock_calls == [call.stop_downloads([7]), call.delete_packages([package_id])]
 
 
 @pytest.mark.parametrize(

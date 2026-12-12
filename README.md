@@ -59,13 +59,18 @@ optional settings below as comments.
 
 ## Media Library
 
-The `MediaLibrary` addon moves the files of a finished package into the folders of a media
-server such as Jellyfin. Switch it on under Settings, Plugins, `MediaLibrary` and set:
+The `MediaLibrary` addon moves finished downloads into the folders of a media server such
+as Jellyfin. Switch it on under Settings, Plugins, `MediaLibrary` and set:
 
 -   **Folder for series** and **Folder for movies:** where the files go. Both may be the
     same folder. A kind whose folder is empty stays in the download folder.
 -   **Name of new season folders:** `Season 01`, `S01`, or `As in the file name` (`S02`
     for `Some.Show.S02E01`, `S2` for `Some.Show.S2.E1`).
+-   **Move each episode once it is downloaded:** on by default. An episode is moved when
+    its own download finishes, also while other links of its package are queued or the
+    queue is paused. Other files, such as a subtitle with a link of its own, go along with
+    the next episode; one that finishes after the last episode stays in the download
+    folder. Switched off, a package is moved once every link in it is finished.
 
 How it sorts a package:
 
@@ -75,13 +80,16 @@ How it sorts a package:
     (`S02`, `S2`, `Season 02`). Each file is placed by its own season.
 -   **Movies:** everything else goes to `<Title> (<Year>)/`, with the video and its
     subtitles renamed like the folder. Without a year the folder gets the package name.
+    A movie is always moved as a whole, once every link of its package is finished.
 -   **Names** are read from the package name first and the video files second. Nothing is
     looked up online.
--   **Not moved:** archives, packages without a video file, and files that already exist
-    in the library.
--   **Archives:** with the `ExtractArchive` addon on, files are moved after the
-    extraction, and not at all when it failed. Switch off its "Move to trash instead
-    delete", or extracted archives pile up in a trash folder that nothing empties.
+-   **Not moved:** archives, packages without a video file, files that already exist in
+    the library, the files of links that are still downloading, and what an aborted
+    download left behind (`.chunk0`, `.crypted` and the like).
+-   **Archives:** a package with an archive among its links is moved as a whole. With the
+    `ExtractArchive` addon on, files are moved after the extraction, and not at all when
+    it failed. Switch off its "Move to trash instead delete", or extracted archives pile
+    up in a trash folder that nothing empties.
 
 The addon needs "Create folder for each package" (Settings, General), which is the default.
 In Docker, mount the library as well, writable for the container's user, for example
