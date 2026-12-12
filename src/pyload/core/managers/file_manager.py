@@ -602,6 +602,7 @@ class FileManager:
                 pyfile.error = ""
                 pyfile.abort_download(sync=False)
                 if package:
+                    package.set_finished = False
                     e = UpdateEvent(
                         "file",
                         pyfile.id,

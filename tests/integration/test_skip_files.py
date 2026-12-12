@@ -174,3 +174,20 @@ def test_skip_keeps_what_another_link_loads_under_the_same_name(
     pyload_core.api.skip_files([mirror])
 
     assert [path for path in loaded if not os.path.exists(path)] == []
+
+
+def test_package_finishes_again_after_a_skipped_link_is_restarted(
+    pyload_core, add_package, finished_packages
+):
+    package_id = add_package()
+    add_link(pyload_core, package_id, "s01e01.mkv", "finished")
+    file_id = add_link(pyload_core, package_id, "s01e02.mkv")
+    pyload_core.api.skip_files([file_id])
+
+    pyload_core.api.restart_files([file_id])
+    pyfile = pyload_core.files.get_file(file_id)
+    pyfile.set_status("finished")
+    pyload_core.files.check_package_finished(pyfile)
+    pyfile.release()
+
+    assert finished_packages == [package_id, package_id]
