@@ -1,20 +1,29 @@
 import os
+import re
 from urllib.parse import unquote, urlparse
 
 from pyload.core.utils.old.packagetools import parse_names
 
+#: parse_names takes a number before any other extension for the part of a split file
+ARCHIVE_OR_PART = re.compile(r"\.(rar|r\d+|zip|z\d+|7z|isz|i\d\d|\d{3})$", re.I)
 
-def name_for(file: str) -> str:
+
+def name_for(file: str) -> str | None:
     """
-    Names a package after its first file, given as a file name or as a URL.
+    Names a package after its first file, given as a file name or as a URL. A URL
+    that does not end in a file name gives no name.
     """
-    url = urlparse(file) if "://" in file else None
-    file_name = unquote(url.path if url else file).rstrip("/").rsplit("/", 1)[-1]
+    is_url = "://" in file
+    try:
+        path = urlparse(file).path if is_url else file
+    except ValueError:
+        path = file
+    file_name = unquote(path).rstrip("/").rsplit("/", 1)[-1]
     stem, extension = os.path.splitext(file_name)
-    if stem and extension:
-        (parsed,) = parse_names([(file_name, file)])
-        return stem if parsed == "unknown" else parsed
+    if not stem or not extension:
+        return None if is_url else file
+    if not ARCHIVE_OR_PART.search(file_name):
+        return stem
 
-    if not url:
-        return file
-    return (url.hostname or file).removeprefix("www.")
+    (parsed,) = parse_names([(file_name, file)])
+    return stem if parsed == "unknown" else parsed

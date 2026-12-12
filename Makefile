@@ -11,7 +11,8 @@ STUBBED_MODULES = \
 	pyload.core.utils.fs \
 	pyload.core.utils.misc \
 	pyload.core.utils.old.packagetools \
-	pyload.core.utils.web.check
+	pyload.core.utils.web.check \
+	pyload.core.utils.web.parse
 
 help:
 	@echo "make install          install pyLoadarr with all extras and dev tools"

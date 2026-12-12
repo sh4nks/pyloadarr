@@ -820,29 +820,86 @@ def test_package_without_a_name_is_named_after_its_first_file(
     assert checked == [[first], 5]
 
 
-@pytest.mark.parametrize(
-    "link, answer, name",
-    [
-        ("https://host.example/files/Some_Archive.zip", {}, "Some Archive"),
-        ("https://host.example/file/AbCd123", {}, "host.example"),
-        (
-            "https://host.example/file/AbCd123",
-            {"https://host.example/file/AbCd123": "https://host.example/file/AbCd123"},
-            "host.example",
-        ),
-        (
-            "https://host.example/file/AbCd123",
-            {"https://host.example/file/AbCd123": ""},
-            "host.example",
-        ),
-    ],
-)
-def test_package_without_a_name_falls_back_to_the_url(
-    online_check, added_package, link, answer, name
+def test_package_without_a_name_falls_back_to_the_file_name_of_the_url(
+    online_check, added_package
 ):
-    online_check(answer)
+    online_check({})
 
-    assert added_package("", link).name == name
+    package = added_package("", "https://host.example/files/Some_Archive.zip")
+
+    assert package.name == "Some Archive"
+
+
+@pytest.mark.parametrize("checked_name", [None, "https://host.example/file/AbCd123", ""])
+def test_link_that_does_not_say_its_file_name_needs_a_package_name(
+    user_client, pyload_core, online_check, checked_name
+):
+    link = "https://host.example/file/AbCd123"
+    online_check({} if checked_name is None else {link: checked_name})
+    before = len(pyload_core.api.get_collector())
+
+    response = user_client.post(
+        "/fragments/packages",
+        data={"name": "", "links": link, "destination": "collector"},
+    )
+
+    html = response.get_data(as_text=True)
+    assert "Enter a package name." in html
+    assert link in html
+    assert len(pyload_core.api.get_collector()) == before
+
+
+@pytest.mark.parametrize("name", ["", "Typed name"])
+def test_link_with_a_broken_host_is_refused(user_client, pyload_core, monkeypatch, name):
+    added = _record_calls(monkeypatch, pyload_core.api, "add_package")
+
+    response = user_client.post(
+        "/fragments/packages",
+        data={"name": name, "links": "http://[bad/Quux.Report.pdf"},
+    )
+
+    assert response.status_code == 200
+    assert "This link cannot be read: http://[bad/Quux.Report.pdf" in response.get_data(
+        as_text=True
+    )
+    assert added == []
+
+
+def test_container_link_is_not_checked_before_the_queue_decrypts_it(
+    online_check, added_package
+):
+    checked = online_check({})
+
+    package = added_package("", "https://host.example/files/pack.dlc")
+
+    assert package.name == "pack"
+    assert checked == []
+
+
+def test_mega_link_without_a_name_is_named_by_the_plugin(
+    pyload_core, monkeypatch, added_package
+):
+    from pyload.plugins.downloaders.MegaCoNz import MegaCrypto
+
+    key = (11, 22, 33, 44, 55, 66, 77, 88)
+    attributes = b'MEGA{"n": "Zorblax.Station.1080p.mkv"}'.ljust(48, b"\0")
+    answer = {
+        "at": MegaCrypto.base64_encode(
+            MegaCrypto.cbc_encrypt(attributes, MegaCrypto.get_cipher_key(key)[0])
+        ),
+        "s": 700,
+    }
+    monkeypatch.setattr(
+        pyload_core.plugin_manager.get_plugin("MegaCoNz", True),
+        "get_url",
+        lambda url, get, post: json.dumps([answer]),
+    )
+
+    package = added_package(
+        "", f"https://mega.nz/file/AbCd1234#{MegaCrypto.a32_to_base64(key)}"
+    )
+
+    assert package.name == "Zorblax.Station.1080p"
 
 
 def test_typed_package_name_wins(online_check, added_package):

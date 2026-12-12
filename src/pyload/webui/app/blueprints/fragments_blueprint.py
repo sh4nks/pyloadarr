@@ -19,6 +19,7 @@ from pyload.core.datatypes.data import CaptchaTask, FileData, PackageData
 from pyload.core.datatypes.enums import Destination
 from pyload.core.datatypes.exceptions import PackageDoesNotExists
 from pyload.core.utils import fs
+from pyload.core.utils.web import parse
 
 from .. import file_browser, package_names
 from ..auth import current_user
@@ -183,7 +184,20 @@ def save_container(file: FileStorage, filename: str) -> str:
     return file_path
 
 
+def can_be_stored(link: str) -> bool:
+    #: The file database reads the name of a link the same way and fails with it
+    try:
+        parse.name(link)
+    except ValueError:
+        return False
+    return True
+
+
 def checked_file_name(link: str) -> str:
+    #: The check would decrypt a container, which the queue does again
+    if api.check_urls([link]).keys() & api.pyload.plugin_manager.container_plugins:
+        return link
+
     #: Many URLs carry no file name, the hoster's online check knows it
     names = {}
     result_id = api.check_online_status([link]).rid
@@ -210,9 +224,19 @@ def add_package() -> ResponseReturnValue:
     container = flask.request.files.get("container")
     container_name = container.filename if container else None
 
-    errors = []
+    errors = [
+        _("This link cannot be read: %(link)s", link=link)
+        for link in links
+        if not can_be_stored(link)
+    ]
     if not links and not container_name:
         errors.append(_("Add at least one link or a container file."))
+    elif not errors and not name and not container_name:
+        name = package_names.name_for(checked_file_name(links[0])) or ""
+        if not name:
+            errors.append(
+                _("Enter a package name. The first link does not say how its file is called.")
+            )
     if errors:
         return render_template(
             "fragments/add_package_form.html", errors=errors, values=form
@@ -221,7 +245,6 @@ def add_package() -> ResponseReturnValue:
     if container and container_name:
         name = name or container_name
         links.insert(0, save_container(container, container_name))
-    name = name or package_names.name_for(checked_file_name(links[0]))
 
     package_id = api.add_package(name, links, destination)
     if password:
