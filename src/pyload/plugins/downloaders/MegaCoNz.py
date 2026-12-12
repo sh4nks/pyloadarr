@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from pyload.core.network.exceptions import Abort
 from pyload.core.network.http.exceptions import BadHeader
+from pyload.core.network.request_factory import get_url
 from pyload.core.utils import format, fs
 from pyload.core.utils.convert import to_bytes, to_str
 from pyload.core.utils.struct.lock import lock
@@ -750,10 +751,40 @@ class MegaChunkedDownload:
         return self.chunks_downloaded
 
 
+def get_info(urls):
+    #: A file of a folder link needs the listing of its folder and is not asked for
+    public = {}
+    for url in urls:
+        link = re.match(MegaCoNz.__pattern__, url)
+        if link and (link["ID1"] or link["ID3"]):
+            public[url] = (link["ID1"] or link["ID3"], link["K1"] or link["K3"])
+
+    answers = []
+    if public:
+        answers = json.loads(
+            get_url(
+                MegaClient.API_URL,
+                get={"id": random.randint(10 << 9, 10 ** 10)},
+                post=json.dumps([{"a": "g", "p": id} for id, key in public.values()]),
+            )
+        )
+    #: One answer for each file, or a single error code for the whole request
+    files = dict(zip(public, answers)) if isinstance(answers, list) else {}
+
+    for url in urls:
+        file = files.get(url)
+        attr = None
+        if isinstance(file, dict):
+            key = MegaCrypto.base64_to_a32(public[url][1])
+            attr = len(key) == 8 and MegaCrypto.decrypt_attr(file["at"], key)
+
+        yield (attr["n"], file["s"], 2, url) if attr else (url, 0, 3, url)
+
+
 class MegaCoNz(BaseDownloader):
     __name__ = "MegaCoNz"
     __type__ = "downloader"
-    __version__ = "0.62"
+    __version__ = "0.63"
     __status__ = "testing"
 
     __pattern__ = r"https?://(?:www\.)?mega(?:\.co)?\.nz/(?:file/(?P<ID1>[\w^_]+)#(?P<K1>[\w\-,=]+)|folder/(?P<ID2>[\w^_]+)#(?P<K2>[\w\-,=]+)/file/(?P<NID>[\w^_]+)|#!(?P<ID3>[\w^_]+)!(?P<K3>[\w\-,=]+))"
