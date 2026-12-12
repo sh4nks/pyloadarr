@@ -5,7 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from pyload.core.managers import thread_manager
 from pyload.core.managers.thread_manager import ThreadManager
+from pyload.core.network.exceptions import Skip
 from pyload.core.threads import download_thread
 
 
@@ -59,6 +61,15 @@ def manager(tmp_path, job):
         return manager
 
     return with_threads
+
+
+@pytest.fixture
+def decrypters(monkeypatch):
+    started = []
+    monkeypatch.setattr(
+        thread_manager, "DecrypterThread", lambda manager, job: started.append(job)
+    )
+    return started
 
 
 def test_job_goes_to_a_thread_that_keeps_running(manager, job):
@@ -127,6 +138,54 @@ def test_job_is_started_with_the_locks_that_a_stop_and_a_skip_take(manager, job,
     assert idle.jobs == [job]
 
 
+def test_decrypt_job_that_was_released_in_the_meantime_is_dropped(
+    manager, job, decrypters
+):
+    job.plugin.__type__ = "decrypter"
+    manager = manager([], max_downloads=0)
+    files = manager.pyload.files
+
+    manager.assign_job()
+    files.cache[job.id] = SimpleNamespace(id=job.id)
+    manager.assign_job()
+
+    assert decrypters == [job]
+
+
+def test_decrypt_job_taken_for_a_download_that_has_to_wait_is_checked_as_well(
+    manager, decrypters
+):
+    manager = manager([], max_downloads=0)
+    files = manager.pyload.files
+    decrypt_job = SimpleNamespace(id=8, init_plugin=lambda: None)
+    files.get_decrypt_job.return_value = decrypt_job
+
+    manager.assign_job()
+    started_when_released = list(decrypters)
+    files.cache[decrypt_job.id] = decrypt_job
+    manager.assign_job()
+
+    assert started_when_released == []
+    assert decrypters == [decrypt_job]
+
+
+def test_decrypt_job_is_started_with_the_lock_that_a_skip_takes(
+    manager, job, decrypters
+):
+    job.plugin.__type__ = "decrypter"
+    manager = manager([], max_downloads=0)
+    assigning = Thread(target=manager.assign_job)
+
+    with manager.pyload.files.lock:
+        assigning.start()
+        assigning.join(timeout=0.2)
+        started_early = list(decrypters)
+    assigning.join()
+
+    assert started_early == []
+    assert decrypters == [job]
+
+
 def test_thread_holds_its_job_before_it_wakes_up(job):
     thread = download_thread.DownloadThread.__new__(download_thread.DownloadThread)
     thread.queue = queue.Queue()
@@ -155,7 +214,56 @@ def test_thread_is_idle_again_after_a_job_that_lost_its_plugin():
     assert held_after_the_job == [False]
 
 
-def test_pause_for_a_full_disk_is_told_apart_from_a_pause_by_hand(manager, job, tmp_path):
+def test_job_handed_over_while_a_skipped_one_is_wound_up_stays_with_the_thread():
+    thread = download_thread.DownloadThread.__new__(download_thread.DownloadThread)
+    thread.queue = queue.Queue()
+    thread._ = str
+    thread.m = SimpleNamespace(threads=[thread])
+    held_after_the_skip = []
+    next_job = SimpleNamespace(
+        has_plugin=lambda: False, check_if_processed=lambda: None
+    )
+
+    def hand_over_the_next_job(pyfile):
+        thread.put(next_job)
+        thread.queue.put("quit")
+
+    def skip(starting):
+        raise Skip("NovaHoster")
+
+    thread.pyload = SimpleNamespace(
+        log=Mock(),
+        files=SimpleNamespace(
+            save=lambda: None, check_package_finished=hand_over_the_next_job
+        ),
+    )
+    thread.put(
+        SimpleNamespace(
+            name="s01e01.mkv",
+            has_plugin=lambda: True,
+            plugin=SimpleNamespace(check_for_same_files=skip),
+            set_status=Mock(),
+            release=lambda: None,
+            check_if_processed=lambda: held_after_the_skip.append(thread.active),
+        )
+    )
+
+    thread.run()
+
+    assert held_after_the_skip == [next_job]
+
+
+def test_new_manager_is_paused_but_not_for_a_full_disk():
+    core = SimpleNamespace(_=str, config=SimpleNamespace(get=lambda section, option: 0))
+
+    manager = ThreadManager(core)
+
+    assert (manager.pause, manager.paused_by_free_space) == (True, False)
+
+
+def test_pause_for_a_full_disk_keeps_its_reason_until_the_queue_is_started(
+    manager, job, tmp_path
+):
     idle = DownloadThread()
     manager = manager([idle], max_downloads=1)
     assert manager.paused_by_free_space is False
@@ -170,7 +278,10 @@ def test_pause_for_a_full_disk_is_told_apart_from_a_pause_by_hand(manager, job, 
     manager.assign_job()
     paused, by_free_space = manager.pause, manager.paused_by_free_space
     manager.pause = True
+    by_free_space_when_paused_again = manager.paused_by_free_space
+    manager.pause = False
 
     assert idle.jobs == []
     assert (paused, by_free_space) == (True, True)
+    assert by_free_space_when_paused_again is True
     assert manager.paused_by_free_space is False

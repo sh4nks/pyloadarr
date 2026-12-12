@@ -1101,9 +1101,15 @@ class Api:
 
         :param file_ids: list of file ids
         """
-        file_ids = [int(file_id) for file_id in file_ids]
-        self.stop_downloads(file_ids)
-        for pyfile in self.pyload.files.skip_files(file_ids):
+        skipped = []
+        in_work = [int(file_id) for file_id in file_ids]
+        while in_work:
+            #: a link can be started as a job while the others are stopped
+            self.stop_downloads(in_work)
+            marked, in_work = self.pyload.files.skip_files(in_work)
+            skipped += marked
+
+        for pyfile in skipped:
             if pyfile.package().queue:
                 self.pyload.files.check_package_finished(pyfile)
 

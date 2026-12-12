@@ -178,7 +178,6 @@ class DownloadThread(PluginThread):
 
                     self.pyload.files.check_package_finished(pyfile)
 
-                    self.active = False
                     self.pyload.files.save()
 
                     continue

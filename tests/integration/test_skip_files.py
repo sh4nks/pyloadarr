@@ -1,4 +1,5 @@
 import os
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -65,6 +66,20 @@ def add_link(core, package_id, file_name, status="queued", error=""):
     return file_id
 
 
+def free_for_another_thread(lock):
+    taken = []
+
+    def take():
+        taken.append(lock.acquire(blocking=False))
+        if taken[0]:
+            lock.release()
+
+    thread = Thread(target=take)
+    thread.start()
+    thread.join()
+    return taken[0]
+
+
 def link_of(core, file_id):
     link = core.api.get_file_data(file_id)
     return link.name, link.status, link.error
@@ -115,23 +130,51 @@ def test_skip_stops_a_download_that_started_after_the_downloads_were_stopped(
     pyfile = pyload_core.files.get_file(file_id)
     thread = SimpleNamespace(active=False)
     monkeypatch.setattr(pyload_core.thread_manager, "threads", [thread])
+    stop_downloads = pyload_core.api.stop_downloads
+    stopped = []
+    file_manager_was_free = []
 
-    def start_the_link(file_ids):
-        pyfile.set_status("starting")
-        thread.active = pyfile
+    def start_the_link_first(file_ids):
+        stopped.append(file_ids)
+        if len(stopped) == 1:
+            pyfile.set_status("starting")
+            thread.active = pyfile
+        else:
+            stop_downloads(file_ids)
 
     def abort_download():
+        file_manager_was_free.append(free_for_another_thread(pyload_core.files.lock))
         pyfile.set_status("aborted")
         thread.active = False
 
-    monkeypatch.setattr(pyload_core.api, "stop_downloads", start_the_link)
+    monkeypatch.setattr(pyload_core.api, "stop_downloads", start_the_link_first)
     pyfile.abort_download = abort_download
 
     pyload_core.api.skip_files([file_id])
     pyfile.release()
 
-    assert thread.active is False
+    assert stopped == [[file_id], [file_id]]
+    assert file_manager_was_free == [True]
     assert link_of(pyload_core, file_id) == ("s01e01.mkv", 4, "")
+
+
+def test_skip_marks_the_other_links_while_one_is_still_in_work(
+    pyload_core, add_package, monkeypatch
+):
+    package_id = add_package()
+    in_work = add_link(pyload_core, package_id, "s01e01.mkv", "downloading")
+    queued = add_link(pyload_core, package_id, "s01e02.mkv")
+    pyfile = pyload_core.files.get_file(in_work)
+    monkeypatch.setattr(
+        pyload_core.thread_manager, "threads", [SimpleNamespace(active=pyfile)]
+    )
+
+    skipped, left = pyload_core.files.skip_files([in_work, queued])
+    pyfile.release()
+
+    assert ([link.id for link in skipped], left) == ([queued], [in_work])
+    assert link_of(pyload_core, in_work)[1] == 12
+    assert link_of(pyload_core, queued)[1] == 4
 
 
 def test_restart_turns_a_skipped_link_on_again(pyload_core, add_package):
@@ -218,3 +261,43 @@ def test_package_finishes_again_after_a_skipped_link_is_restarted(
     pyfile.release()
 
     assert finished_packages == [package_id, package_id]
+
+
+def test_skip_of_every_link_with_a_name_removes_what_they_loaded(
+    pyload_core, add_package, write_files
+):
+    package_id = add_package()
+    mirror = add_link(pyload_core, package_id, "s01e01.mkv", "aborted")
+    other_mirror = add_link(pyload_core, package_id, "s01e01.mkv")
+    add_link(pyload_core, package_id, "s01e02.mkv", "aborted")
+    loaded = write_files(["s01e01.mkv.chunk0", "s01e01.mkv.chunks"])
+    kept = write_files(["s01e02.mkv.chunk0"])
+
+    pyload_core.api.skip_files([mirror, other_mirror])
+
+    assert [path for path in loaded if os.path.exists(path)] == []
+    assert [path for path in kept if not os.path.exists(path)] == []
+
+
+def test_skip_looks_for_partial_files_once_for_each_package(
+    pyload_core, add_package, monkeypatch
+):
+    first_package = add_package()
+    second_package = add_package()
+    links = [
+        add_link(pyload_core, first_package, "s01e01.mkv"),
+        add_link(pyload_core, first_package, "s01e02.mkv"),
+        add_link(pyload_core, second_package, "s01e03.mkv"),
+    ]
+    remove_chunks = pyload_core.files._remove_chunks
+    looked_for = []
+
+    def record(folder, names):
+        looked_for.append(sorted(names))
+        remove_chunks(folder, names)
+
+    monkeypatch.setattr(pyload_core.files, "_remove_chunks", record)
+
+    pyload_core.api.skip_files(links)
+
+    assert sorted(looked_for) == [["s01e01.mkv", "s01e02.mkv"], ["s01e03.mkv"]]

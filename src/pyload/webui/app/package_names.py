@@ -4,9 +4,6 @@ from urllib.parse import unquote, urlparse
 
 from pyload.core.utils.old.packagetools import parse_names
 
-#: parse_names takes a number before any other extension for the part of a split file
-ARCHIVE_OR_PART = re.compile(r"\.(rar|r\d+|zip|z\d+|7z|isz|i\d\d|\d{3})$", re.I)
-
 
 def name_for(file: str) -> str | None:
     """
@@ -22,7 +19,8 @@ def name_for(file: str) -> str | None:
     stem, extension = os.path.splitext(file_name)
     if not stem or not extension:
         return None if is_url else file
-    if not ARCHIVE_OR_PART.search(file_name):
+    #: parse_names takes a number before any other extension for the part of a split file
+    if not re.search(r"\.(rar|r\d+|zip|z\d+|7z|isz|i\d\d|\d{3})$", file_name, re.I):
         return stem
 
     (parsed,) = parse_names([(file_name, file)])

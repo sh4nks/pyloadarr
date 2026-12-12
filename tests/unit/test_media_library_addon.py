@@ -377,7 +377,7 @@ def test_service_says_why_it_leaves_an_unfinished_package_with_archives(folders,
     addon.move_package(7)
     assert tree(folders) == ["downloads/Show.S01/Show.S01E01.mkv"]
     assert [call.args[1] for call in addon.pyload.log.info.call_args_list] == [
-        "Nothing moved, the archives are extracted once the package is finished: Show.S01"
+        "Nothing moved, the package has archives and is not finished: Show.S01"
     ]
 
 

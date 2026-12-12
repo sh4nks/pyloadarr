@@ -72,3 +72,16 @@ def test_stop_queue_waits_for_a_job_that_is_being_started(pyload_core, monkeypat
 
     assert paused_early is False
     assert manager.pause is True
+
+
+def test_stop_queue_keeps_the_full_disk_as_the_reason_of_the_pause(
+    pyload_core, monkeypatch
+):
+    manager = pyload_core.thread_manager
+    monkeypatch.setattr(manager, "threads", [])
+    monkeypatch.setattr(manager, "pause", True)
+    monkeypatch.setattr(manager, "paused_by_free_space", True)
+
+    pyload_core.api.stop_queue()
+
+    assert manager.paused_by_free_space is True

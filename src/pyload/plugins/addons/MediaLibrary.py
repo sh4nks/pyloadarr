@@ -249,8 +249,8 @@ class MediaLibrary(BaseAddon):
                 if episode is None:
                     self.log_info(
                         self._(
-                            "Nothing moved, the archives are extracted "
-                            "once the package is finished: {}"
+                            "Nothing moved, the package has archives "
+                            "and is not finished: {}"
                         ).format(pypack.name)
                     )
                 return

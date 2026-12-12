@@ -8,6 +8,9 @@ from pyload.core.network.exceptions import Abort
 from pyload.plugins.downloaders.MegaCoNz import MegaChunkedDownload
 
 CHUNK_SIZE = 1024 * 1024
+CONTENT = b"".join(
+    position.to_bytes(4, "big") for position in range(3 * CHUNK_SIZE // 4)
+)
 
 
 class FakeBrowser:
@@ -20,6 +23,13 @@ class FakeBrowser:
 
     def http_download(self, url, filename, **kwargs):
         Path(filename).write_bytes(b"chunk")
+
+
+class BrowserWithContent(FakeBrowser):
+    def http_download(self, url, filename, **kwargs):
+        first, last = map(int, url.rsplit("/", 1)[1].split("-"))
+        Path(f"{filename}.chunk0").unlink(missing_ok=True)
+        Path(filename).write_bytes(CONTENT[first : last + 1])
 
 
 class BrowserInAChunk(FakeBrowser):
@@ -51,7 +61,12 @@ def chunked_download(tmp_path, browser, chunks):
             config=SimpleNamespace(get=lambda section, option: 3),
         ),
         req=browser,
-        pyfile=SimpleNamespace(abort=False, set_status=Mock(), set_progress=Mock()),
+        pyfile=SimpleNamespace(
+            abort=False,
+            set_status=Mock(),
+            set_custom_status=Mock(),
+            set_progress=Mock(),
+        ),
         log_info=Mock(),
         log_debug=Mock(),
         log_warning=Mock(),
@@ -91,3 +106,15 @@ def test_abort_reaches_the_workers_in_the_middle_of_a_chunk(tmp_path):
     plugin_thread.join(2)
 
     assert outcome == ["aborted"]
+
+
+def test_chunk_that_was_half_loaded_is_whole_after_the_download_goes_on(tmp_path):
+    download = chunked_download(tmp_path, BrowserWithContent(), chunks=3)
+    Path(f"{download.filename}.chunk1.chunk0").write_bytes(
+        CONTENT[CHUNK_SIZE : CHUNK_SIZE + 100]
+    )
+
+    download.run()
+    download.merge_chunks()
+
+    assert Path(download.filename).read_bytes() == CONTENT

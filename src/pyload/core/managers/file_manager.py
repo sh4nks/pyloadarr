@@ -213,19 +213,29 @@ class FileManager:
             return
 
         dl_names = {fs.safename(name) for name in names}
+        errors = []
         try:
-            for entry in os.listdir(dl_folder):
-                #: MegaCoNz downloads each of its chunks in chunks and keeps a record of them
-                partial = re.fullmatch(
-                    r"(.+?)(\.chunk\d+)*\.(chunk\d+|chunks|mega_chunks)", entry
-                )
-                if partial and partial[1] in dl_names:
-                    os.remove(os.path.join(dl_folder, entry))
+            entries = os.listdir(dl_folder)
         except OSError as exc:
+            entries = []
+            errors.append(exc)
+
+        for entry in entries:
+            #: MegaCoNz downloads each of its chunks in chunks and keeps a record of them
+            partial = re.fullmatch(
+                r"(.+?)(\.chunk\d+)*\.(chunk\d+|chunks|mega_chunks)", entry
+            )
+            if partial and partial[1] in dl_names:
+                try:
+                    os.remove(os.path.join(dl_folder, entry))
+                except OSError as exc:
+                    errors.append(exc)
+
+        if errors:
             #: the link or package is deleted all the same
             self.pyload.log.warning(
                 self._("Partial files in {folder} were not removed: {error}").format(
-                    folder=dl_folder, error=exc
+                    folder=dl_folder, error=errors[0]
                 )
             )
 
@@ -843,30 +853,41 @@ class FileManager:
 
     @lock
     @change
-    def skip_files(self, fids: list[int]) -> list[PyFile]:
+    def skip_files(self, fids: list[int]) -> tuple[list[PyFile], list[int]]:
         """
         mark links as skipped, unless they are finished, and remove what they loaded.
+        A link that is in work is left out, the caller has to stop it first: its
+        worker may need this lock to end. Returns the skipped links and the ids
+        of the links in work.
         """
         skipped = []
+        in_work = []
         for fid in fids:
             pyfile = self.get_file(int(fid))
-            if pyfile and not pyfile.has_status("finished"):
-                if pyfile.id in self.pyload.thread_manager.processing_ids():
-                    #: started as a job after the caller stopped the downloads
-                    pyfile.abort_download()
-                unfinished = self.pyload.db.get_unfinished_names(pyfile.packageid)
-                pyfile.error = ""
-                pyfile.set_status("skipped")
-                #: another link of the package may save under the same name
-                remaining = self.pyload.db.get_unfinished_names(pyfile.packageid)
-                self._remove_chunks(
-                    pyfile.package().folder,
-                    [name for name in unfinished if name not in remaining],
-                )
-                pyfile.release()
+            if not pyfile or pyfile.has_status("finished"):
+                continue
+            if pyfile.id in self.pyload.thread_manager.processing_ids():
+                in_work.append(pyfile.id)
+            else:
                 skipped.append(pyfile)
 
-        return skipped
+        folders = {pyfile.packageid: pyfile.package().folder for pyfile in skipped}
+        unfinished = {
+            pid: self.pyload.db.get_unfinished_names(pid) for pid in folders
+        }
+        for pyfile in skipped:
+            pyfile.error = ""
+            pyfile.set_status("skipped")
+        for pid, folder in folders.items():
+            #: another link of the package may save under the same name
+            remaining = self.pyload.db.get_unfinished_names(pid)
+            self._remove_chunks(
+                folder, [name for name in unfinished[pid] if name not in remaining]
+            )
+        for pyfile in skipped:
+            pyfile.release()
+
+        return skipped, in_work
 
     @lock
     @change

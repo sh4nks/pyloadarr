@@ -8,7 +8,7 @@ from ..downloaders.MegaCoNz import MegaClient, MegaCrypto
 class MegaCoNzFolder(BaseDecrypter):
     __name__ = "MegaCoNzFolder"
     __type__ = "decrypter"
-    __version__ = "0.29"
+    __version__ = "0.30"
     __status__ = "testing"
 
     __pattern__ = r"https?://(?:www\.)?mega(?:\.co)?\.nz/folder/(?P<ID>[\w^_]+)#(?P<KEY>[\w,\-=]+)(?:/folder/(?P<SUBDIR>[\w]+))?/?$"
@@ -126,6 +126,8 @@ class MegaCoNzFolder(BaseDecrypter):
         if urls:
             #: (name, links, folder), see BaseDecrypter._create_packages (fixes #4444)
             self.packages = [(pyfile.package().name, urls, pyfile.package().folder)]
+        else:
+            self.fail(self._("Folder has no files"))
 
     def _create_packages(self):
         """

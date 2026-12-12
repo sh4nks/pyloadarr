@@ -175,3 +175,18 @@ def test_delete_link_goes_through_when_a_chunk_cannot_be_removed(pyload_core):
     pyload_core.files.delete_package(package_id)
 
     assert order_of_the_last == 1
+
+
+def test_delete_package_removes_the_chunks_listed_after_one_that_cannot_be_removed(
+    pyload_core, monkeypatch
+):
+    package_id = add_package(pyload_core, "Ravel Sound", "ravel.sound.s01e01.mkv")
+    add_link(pyload_core, package_id, "ravel.sound.s01e02.mkv")
+    chunk_that_cannot_be_removed(pyload_core, "Ravel Sound", "ravel.sound.s01e01.mkv")
+    chunks = write_chunks(pyload_core, "Ravel Sound", "ravel.sound.s01e02.mkv")
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda folder: sorted(listdir(folder)))
+
+    pyload_core.files.delete_package(package_id)
+
+    assert [path for path in chunks if os.path.exists(path)] == []

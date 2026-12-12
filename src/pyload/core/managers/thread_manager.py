@@ -31,6 +31,7 @@ class ThreadManager:
         self.threads = []  #: thread list
         self.local_threads = []  #: addon+decrypter threads
 
+        self.paused_by_free_space = False
         self.pause = True
 
         self.reconnecting = Event()
@@ -63,8 +64,9 @@ class ThreadManager:
     @pause.setter
     def pause(self, pause):
         self._pause = pause
-        #: assign_job sets it after it paused because the disk is full
-        self.paused_by_free_space = False
+        if not pause:
+            #: assign_job sets it when it pauses because the disk is full
+            self.paused_by_free_space = False
 
     def create_download_thread(self):
         """
@@ -345,10 +347,16 @@ class ThreadManager:
                     job = self.pyload.files.get_decrypt_job()
                     if job:
                         job.init_plugin()
-                        thread = DecrypterThread(self, job)
+                        self.start_decrypter(job)
 
             else:
-                thread = DecrypterThread(self, job)
+                self.start_decrypter(job)
+
+    def start_decrypter(self, job):
+        #: A skip and a delete meet a job either before or after it is started
+        with self.pyload.files.lock:
+            if self.pyload.files.cache.get(job.id) is job:
+                DecrypterThread(self, job)
 
     def get_limit(self, thread):
         account_limit = 0

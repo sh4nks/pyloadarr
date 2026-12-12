@@ -10,6 +10,7 @@ from pyload.webui.app.package_names import name_for
         ("https://host.example/files/Zorblax.Station.S01E01.mkv", "Zorblax.Station.S01E01"),
         ("https://host.example/dl/Quux%20Report.pdf?token=1#top", "Quux Report"),
         ("Zorblax.Station.part1.rar", "Zorblax Station"),
+        ("Zorblax.Station.part1.RAR", "Zorblax Station"),
         ("https://host.example/files/Zorblax.Station.part2.rar", "Zorblax Station"),
         ("Some_Archive.zip", "Some Archive"),
         ("Some_Archive.7z.001", "Some Archive"),

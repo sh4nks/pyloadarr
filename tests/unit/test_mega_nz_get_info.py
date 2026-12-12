@@ -52,30 +52,30 @@ def test_public_files_get_their_name_and_size_with_one_request(mega_api):
     assert asked == [[{"a": "g", "p": "AbCd1234"}, {"a": "g", "p": "EfGh5678"}]]
 
 
-def test_file_without_an_answer_keeps_its_link_as_name(mega_api):
+def test_only_the_files_that_were_answered_are_given_back(mega_api):
     gone = f"https://mega.nz/file/AbCd1234#{link_key()}"
     wrong_key = f"https://mega.nz/file/EfGh5678#{link_key(OTHER_KEY)}"
     short_key = "https://mega.nz/file/IjKl9012#AAAAAQAAAAI"
+    cut_off_key = "https://mega.nz/file/MnOp3456#AAAAA"
+    answered = f"https://mega.co.nz/#!QrSt7890!{link_key()}"
     named = {"at": encrypted_name("Zorblax.Station.1080p.mkv"), "s": 700}
-    mega_api([-9, named, named])
+    mega_api([-9, named, named, named, named])
 
-    assert list(get_info([gone, wrong_key, short_key])) == [
-        (gone, 0, 3, gone),
-        (wrong_key, 0, 3, wrong_key),
-        (short_key, 0, 3, short_key),
+    assert list(get_info([gone, wrong_key, short_key, cut_off_key, answered])) == [
+        ("Zorblax.Station.1080p.mkv", 700, 2, answered)
     ]
 
 
-def test_request_that_is_refused_as_a_whole_names_no_file(mega_api):
-    link = f"https://mega.nz/file/AbCd1234#{link_key()}"
+def test_request_that_is_refused_as_a_whole_is_no_answer_for_its_files(mega_api):
     mega_api(-3)
 
-    assert list(get_info([link])) == [(link, 0, 3, link)]
+    with pytest.raises(ValueError, match="-3"):
+        list(get_info([f"https://mega.nz/file/AbCd1234#{link_key()}"]))
 
 
 def test_file_of_a_folder_is_not_asked_for(mega_api):
     link = f"https://mega.nz/folder/AbCd1234#{link_key()}/file/EfGh5678"
     asked = mega_api([])
 
-    assert list(get_info([link])) == [(link, 0, 3, link)]
+    assert list(get_info([link])) == []
     assert asked == []

@@ -968,6 +968,37 @@ def test_mega_link_without_a_name_is_named_by_the_plugin(
     assert package.name == "Zorblax.Station.1080p"
 
 
+def test_mega_link_is_asked_for_again_after_the_api_was_busy(
+    user_client, pyload_core, monkeypatch, added_package
+):
+    from pyload.plugins.downloaders.MegaCoNz import MegaCrypto
+
+    key = (11, 22, 33, 44, 55, 66, 77, 88)
+    attributes = b'MEGA{"n": "Quux.Report.2031.pdf"}'.ljust(48, b"\0")
+    answer = {
+        "at": MegaCrypto.base64_encode(
+            MegaCrypto.cbc_encrypt(attributes, MegaCrypto.get_cipher_key(key)[0])
+        ),
+        "s": 9,
+    }
+    answers = [-3, [answer]]
+    monkeypatch.setattr(
+        pyload_core.plugin_manager.get_plugin("MegaCoNz", True),
+        "get_url",
+        lambda url, get, post: json.dumps(answers.pop(0)),
+    )
+    link = f"https://mega.nz/file/EfGh5678#{MegaCrypto.a32_to_base64(key)}"
+
+    busy = user_client.post(
+        "/fragments/packages",
+        data={"name": "", "links": link, "destination": "collector"},
+    )
+    package = added_package("", link)
+
+    assert "Enter a package name." in busy.get_data(as_text=True)
+    assert package.name == "Quux.Report.2031"
+
+
 def test_typed_package_name_wins(online_check, added_package):
     checked = online_check({})
 

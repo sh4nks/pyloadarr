@@ -536,13 +536,8 @@ class MegaChunkedDownload:
     def download_chunk(self, browser, url, filename, chunk_index, start_pos, end_pos):
         """Download a chunk using the per-thread browser."""
         chunk_file = f"{filename}.chunk{chunk_index}"
-        chunk_file_partial = f"{filename}.chunk{chunk_index}.chunk0"
-        resume_pos = 0
-        if exists(chunk_file_partial):
-            resume_pos = os.path.getsize(chunk_file_partial)
-            self.plugin.log_debug(f"Resuming chunk {chunk_index} from byte {resume_pos}")
-
-        url = f"{url}/{start_pos + resume_pos}-{end_pos}"
+        #: A half loaded chunk is loaded again, the browser writes over what is there
+        url = f"{url}/{start_pos}-{end_pos}"
 
         if self.plugin.pyfile.abort:
             self.plugin.log_info(f"Chunk {chunk_index} aborted before start")
@@ -552,7 +547,6 @@ class MegaChunkedDownload:
         browser.http_download(
             url,
             chunk_file,
-            resume=resume_pos > 0,
             chunks=1,
         )
 
@@ -758,33 +752,37 @@ def get_info(urls):
         link = re.match(MegaCoNz.__pattern__, url)
         if link and (link["ID1"] or link["ID3"]):
             public[url] = (link["ID1"] or link["ID3"], link["K1"] or link["K3"])
+    if not public:
+        return
 
-    answers = []
-    if public:
-        answers = json.loads(
-            get_url(
-                MegaClient.API_URL,
-                get={"id": random.randint(10 << 9, 10 ** 10)},
-                post=json.dumps([{"a": "g", "p": id} for id, key in public.values()]),
-            )
+    answers = json.loads(
+        get_url(
+            MegaClient.API_URL,
+            get={"id": random.randint(10 << 9, 10 ** 10)},
+            post=json.dumps([{"a": "g", "p": id} for id, key in public.values()]),
         )
-    #: One answer for each file, or a single error code for the whole request
-    files = dict(zip(public, answers)) if isinstance(answers, list) else {}
+    )
+    if not isinstance(answers, list):
+        #: An error code for the whole request, the next check may get an answer
+        raise ValueError("Mega API error {}".format(answers))
 
-    for url in urls:
-        file = files.get(url)
-        attr = None
-        if isinstance(file, dict):
+    #: What is given back is kept as the answer for a while and written to the link
+    for url, file in zip(public, answers):
+        if not isinstance(file, dict):
+            continue
+        try:
             key = MegaCrypto.base64_to_a32(public[url][1])
-            attr = len(key) == 8 and MegaCrypto.decrypt_attr(file["at"], key)
-
-        yield (attr["n"], file["s"], 2, url) if attr else (url, 0, 3, url)
+        except ValueError:
+            continue
+        attr = len(key) == 8 and MegaCrypto.decrypt_attr(file["at"], key)
+        if attr:
+            yield attr["n"], file["s"], 2, url
 
 
 class MegaCoNz(BaseDownloader):
     __name__ = "MegaCoNz"
     __type__ = "downloader"
-    __version__ = "0.63"
+    __version__ = "0.65"
     __status__ = "testing"
 
     __pattern__ = r"https?://(?:www\.)?mega(?:\.co)?\.nz/(?:file/(?P<ID1>[\w^_]+)#(?P<K1>[\w\-,=]+)|folder/(?P<ID2>[\w^_]+)#(?P<K2>[\w\-,=]+)/file/(?P<NID>[\w^_]+)|#!(?P<ID3>[\w^_]+)!(?P<K3>[\w\-,=]+))"
