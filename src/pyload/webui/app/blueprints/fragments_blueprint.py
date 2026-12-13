@@ -194,6 +194,10 @@ def can_be_stored(link: str) -> bool:
 
 
 def checked_file_name(link: str) -> str:
+    #: The package gets the link a base64 encoded one stands for
+    if api.has_service("Base64Links", "decode"):
+        link = api.service_call("Base64Links.decode", [link])
+
     #: The check would decrypt a container, which the queue does again
     if api.check_urls([link]).keys() & api.pyload.plugin_manager.container_plugins:
         return link

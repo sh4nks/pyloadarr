@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -917,6 +918,18 @@ def test_container_link_is_not_checked_before_the_queue_decrypts_it(
 
     assert package.name == "pack"
     assert checked == []
+
+
+def test_base64_encoded_link_names_the_package_after_its_file(
+    online_check, added_package
+):
+    link = "https://host.example/files/Quux.Report.2031.pdf"
+    checked = online_check({})
+
+    package = added_package("", base64.b64encode(link.encode()).decode())
+
+    assert package.name == "Quux.Report.2031"
+    assert checked == [[link], 5]
 
 
 def test_mega_link_without_a_name_is_named_by_the_plugin(
