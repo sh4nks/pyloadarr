@@ -16,6 +16,47 @@ document.body.addEventListener("change", (event) => {
   }
 });
 
+const LINK_CHECKBOX = "input[name='selected_links']";
+let lastClickedLinkId = null;
+
+function selectableLinkAt(target) {
+  const link = target.closest?.(".link");
+  return link?.querySelector(LINK_CHECKBOX) ? link : null;
+}
+
+document.body.addEventListener("mousedown", (event) => {
+  // Shift+click would otherwise mark the text between the two links
+  if (event.shiftKey && selectableLinkAt(event.target)) {
+    event.preventDefault();
+  }
+});
+
+document.body.addEventListener("click", (event) => {
+  const link = selectableLinkAt(event.target);
+  if (!link) {
+    return;
+  }
+
+  const checkbox = link.querySelector(LINK_CHECKBOX);
+  if (event.target !== checkbox) {
+    const isMarkingText = !document.getSelection().isCollapsed;
+    if (isMarkingText || event.target.closest("button, a, [data-drag-handle]")) {
+      return;
+    }
+    checkbox.checked = !checkbox.checked;
+  }
+
+  const links = [...link.parentElement.children];
+  const lastClicked = links.find((item) => item.id === lastClickedLinkId);
+  if (event.shiftKey && lastClicked) {
+    const [first, last] = [links.indexOf(lastClicked), links.indexOf(link)].sort((a, b) => a - b);
+    links.slice(first, last + 1).forEach((item) => {
+      item.querySelector(LINK_CHECKBOX).checked = checkbox.checked;
+    });
+  }
+  lastClickedLinkId = link.id;
+});
+
 const drag = { item: null, list: null, nextSibling: null, orders: [] };
 
 function siblingItemAt(target) {
