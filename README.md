@@ -2,6 +2,16 @@
 
 A fork of [pyLoad](https://github.com/pyload/pyload), the free and open-source download
 manager written in pure Python, with a new web UI and a cleaned-up project setup.
+Most of the changes in this fork are LLM-assisted. Feel free to use this fork but I
+will not be adding features from other users. This just exists to satisfy my own needs.
+The biggest changes are:
+
+- Modern theme based on htmx
+- A MediaLibrary addon that handles moving files
+- A base64 decoder addon that decodes base64 links
+- various QoL improvements that I wanted.
+
+Everything below this is AI generated.
 
 ![The pyLoadarr dashboard with three active downloads](media/screenshot.png)
 
@@ -28,7 +38,8 @@ this project. To run it from a checkout or to build the image yourself, see
 ## Docker
 
 The image is `ghcr.io/sh4nks/pyloadarr`. The tags `pyloadarr`, `develop` and `main` are the
-newest build of that branch; a version such as `0.5.0b3`, and `latest`, are a release.
+newest build of that branch; a version such as `1.1.0` is a release, and `latest` is the
+newest final release.
 
     services:
       pyloadarr:
