@@ -891,6 +891,19 @@ class FileManager:
 
     @lock
     @change
+    def unskip_files(self, fids: list[int]) -> None:
+        """
+        queue skipped links again, with the name they have.
+        """
+        for fid in fids:
+            pyfile = self.get_file(int(fid))
+            if pyfile and pyfile.has_status("skipped"):
+                pyfile.package().set_finished = False
+                pyfile.set_status("queued")
+                pyfile.release()
+
+    @lock
+    @change
     def requeue_aborted(self, pyfiles: list[PyFile]) -> None:
         """
         queue aborted links again, with the name and progress they have.

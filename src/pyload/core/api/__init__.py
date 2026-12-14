@@ -1115,6 +1115,18 @@ class Api:
 
         self.pyload.files.save()
 
+    @permission(Perms.MODIFY)
+    @post
+    def unskip_files(self, file_ids: list[int]) -> None:
+        """
+        Queues skipped files again. Unlike `restart_files` it keeps their names
+        and leaves every file alone that is not skipped.
+
+        :param file_ids: list of file ids
+        """
+        self.pyload.files.unskip_files(file_ids)
+        self.pyload.files.save()
+
     @legacy("restartFile")
     @permission(Perms.MODIFY)
     @post

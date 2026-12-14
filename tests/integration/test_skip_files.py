@@ -187,6 +187,35 @@ def test_restart_turns_a_skipped_link_on_again(pyload_core, add_package):
     assert file_id in pyload_core.db.get_job(())
 
 
+def test_unskip_queues_a_skipped_link_under_its_name(pyload_core, add_package):
+    package_id = add_package(Destination.COLLECTOR)
+    skipped = add_link(pyload_core, package_id, "s01e01.mkv")
+    failed = add_link(pyload_core, package_id, "s01e02.mkv", "failed", "404")
+    pyload_core.api.skip_files([skipped])
+
+    pyload_core.api.unskip_files([skipped, failed])
+
+    assert link_of(pyload_core, skipped) == ("s01e01.mkv", 3, "")
+    assert link_of(pyload_core, failed) == ("s01e02.mkv", 8, "404")
+
+
+def test_package_finishes_again_after_a_skipped_link_is_unskipped(
+    pyload_core, add_package, finished_packages
+):
+    package_id = add_package()
+    add_link(pyload_core, package_id, "s01e01.mkv", "finished")
+    file_id = add_link(pyload_core, package_id, "s01e02.mkv")
+    pyload_core.api.skip_files([file_id])
+
+    pyload_core.api.unskip_files([file_id])
+    pyfile = pyload_core.files.get_file(file_id)
+    pyfile.set_status("finished")
+    pyload_core.files.check_package_finished(pyfile)
+    pyfile.release()
+
+    assert finished_packages == [package_id, package_id]
+
+
 def test_package_finishes_when_its_last_open_link_is_skipped(
     pyload_core, add_package, finished_packages
 ):

@@ -3027,6 +3027,41 @@
         }
       }
     },
+    "/api/unskip_files": {
+      "post": {
+        "summary": "Queues skipped files again. Unlike `restart_files` it keeps their names and leaves every file alone that is not skipped.",
+        "description": "Queues skipped files again. Unlike `restart_files` it keeps their names and leaves every file alone that is not skipped.",
+        "tags": [
+          "pyLoad REST"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "list of file ids"
+                  }
+                },
+                "required": [
+                  "file_ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "No response"
+          }
+        }
+      }
+    },
     "/api/update_account": {
       "post": {
         "summary": "Changes pw/options for specific account.",
