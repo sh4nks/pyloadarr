@@ -79,7 +79,7 @@
       hx-post="{{ url_for('fragments.server_action', action='resume') }}">{{ _('Start Queue') }}</button>
     {% else %}
     <button type="button" id="server-pause" class="button button-small"
-      title="{{ _('No new download starts, running downloads finish') }}"
+      title="{{ _('No new download starts. Downloads that are running go on until they are finished.') }}"
       hx-post="{{ url_for('fragments.server_action', action='pause') }}">{{ _('Pause Queue') }}</button>
     {% endif %}
     {% endif %}
