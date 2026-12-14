@@ -82,7 +82,49 @@ def render_config_section(category: str, section: str, rejected: Sequence[str] =
 )
 @fragment("SETTINGS")
 def show_config_section(category: str, section: str) -> ResponseReturnValue:
-    return render_config_section(category, section)
+    body = render_config_section(category, section)
+    if (category, section) == ("plugin", "ExtractArchive"):
+        body += render_archive_passwords()
+    return body
+
+
+def archive_password_file() -> str:
+    #: ExtractArchive opens it from the folder pyLoad works in, too
+    return os.path.abspath(
+        api.get_config_value("ExtractArchive", "passwordfile", "plugin")
+    )
+
+
+def render_archive_passwords(error: str | None = None) -> str:
+    passwords = None
+    try:
+        with open(archive_password_file(), encoding="utf-8-sig") as file:
+            passwords = file.read()
+    except FileNotFoundError:
+        passwords = ""
+    except (OSError, UnicodeDecodeError) as exc:
+        error = str(exc)
+
+    return render_template(
+        "fragments/archive_passwords.html", passwords=passwords, error=error
+    )
+
+
+@bp.route("/settings/archive-passwords", methods=["POST"], endpoint="archive_passwords")
+@fragment("SETTINGS")
+def save_archive_passwords() -> ResponseReturnValue:
+    lines = flask.request.form.get("passwords", "").splitlines()
+    passwords = dict.fromkeys(line for line in lines if line)
+    try:
+        #: Written the way ExtractArchive writes it when a password has worked
+        with open(archive_password_file(), "w", encoding="utf-8-sig") as file:
+            file.writelines(f"{password}\n" for password in passwords)
+    except OSError as exc:
+        return render_archive_passwords(str(exc))
+
+    return with_events(
+        render_archive_passwords(), showToast=toast(_("Passwords saved"))
+    )
 
 
 def submitted_option_value(option: Mapping[str, Any], name: str) -> bool | str | None:

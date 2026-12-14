@@ -1141,6 +1141,12 @@ input.page-search {
   max-width: 38rem;
 }
 
+.config-form + .config-form {
+  margin-top: calc(var(--space) * 2);
+  padding-top: calc(var(--space) * 1.5);
+  border-top: 1px solid var(--border);
+}
+
 .check-field {
   display: flex;
   align-items: center;

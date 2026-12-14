@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from html import unescape
 from types import SimpleNamespace
 
 import pytest
@@ -224,6 +225,80 @@ def test_plugin_config_section(user_client, pyload_core):
     assert f'hx-post="/fragments/settings/plugin/{plugin}"' in response.get_data(
         as_text=True
     )
+
+
+ARCHIVE_PASSWORDS = "/fragments/settings/archive-passwords"
+
+
+@pytest.fixture
+def password_file(pyload_core, tmp_path):
+    stored = pyload_core.config.get_plugin("ExtractArchive", "passwordfile")
+    pyload_core.config.set_plugin(
+        "ExtractArchive", "passwordfile", str(tmp_path / "passwords.txt")
+    )
+    yield tmp_path / "passwords.txt"
+    pyload_core.config.set_plugin("ExtractArchive", "passwordfile", stored)
+
+
+def _listed_passwords(html):
+    field = re.search(r'<textarea id="archive-passwords-list"[^>]*>\n(.*?)</textarea>', html, re.S)
+    return field and unescape(field[1])
+
+
+def test_extract_archive_section_lists_the_archive_passwords(user_client, password_file):
+    password_file.write_text("zorblax\n<quux> &\n", encoding="utf-8-sig")
+
+    section = user_client.get("/fragments/settings/plugin/ExtractArchive")
+    other_section = user_client.get("/fragments/settings/plugin/MediaLibrary")
+    html = section.get_data(as_text=True)
+
+    assert _listed_passwords(html) == "zorblax\n<quux> &\n"
+    assert 'id="archive-passwords"' not in other_section.get_data(as_text=True)
+
+
+def test_saved_archive_passwords_are_the_ones_the_addon_tries(user_client, password_file):
+    from pyload.plugins.addons.ExtractArchive import ExtractArchive
+
+    addon = SimpleNamespace(config={"passwordfile": str(password_file)}, passwords=[])
+
+    response = user_client.post(
+        ARCHIVE_PASSWORDS,
+        data={"passwords": "zorblax\r\n\r\n quux \r\nzorblax\r\nfnord"},
+    )
+    ExtractArchive.reload_passwords(addon)
+
+    assert _events(response)["showToast"]["message"] == "Passwords saved"
+    assert _listed_passwords(response.get_data(as_text=True)) == "zorblax\n quux \nfnord\n"
+    assert addon.passwords == ["zorblax", " quux ", "fnord"]
+
+
+def test_archive_passwords_are_empty_until_a_file_exists(user_client, password_file):
+    html = user_client.get("/fragments/settings/plugin/ExtractArchive").get_data(
+        as_text=True
+    )
+
+    assert _listed_passwords(html) == ""
+    assert 'class="notice notice-error"' not in html
+
+
+def test_archive_password_file_that_cannot_be_used_says_why(user_client, password_file):
+    password_file.mkdir()
+
+    shown = user_client.get("/fragments/settings/plugin/ExtractArchive")
+    saved = user_client.post(ARCHIVE_PASSWORDS, data={"passwords": "zorblax"})
+
+    for response in (shown, saved):
+        html = response.get_data(as_text=True)
+        assert re.search(r'<p class="notice notice-error" role="alert">[^<]*passwords.txt', html)
+        assert _listed_passwords(html) is None
+    assert "HX-Trigger" not in saved.headers
+
+
+def test_archive_passwords_need_the_settings_permission(list_only_client, password_file):
+    response = list_only_client.post(ARCHIVE_PASSWORDS, data={"passwords": "zorblax"})
+
+    assert response.status_code == 403
+    assert not password_file.exists()
 
 
 @pytest.mark.parametrize(
