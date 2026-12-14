@@ -85,11 +85,40 @@ def test_only_the_files_that_were_answered_are_given_back(mega_api):
     ]
 
 
-def test_request_that_is_refused_as_a_whole_is_no_answer_for_its_files(mega_api):
-    mega_api(-3)
+def test_request_that_is_refused_is_no_answer_for_its_files_and_the_others_are_checked(
+    mega_api,
+):
+    refused_folder = f"https://mega.nz/folder/FolderB2#{link_key(OTHER_FOLDER_KEY)}"
+    folder = f"https://mega.nz/folder/FolderA1#{link_key(FOLDER_KEY)}"
+    mega_api(
+        -3,
+        {
+            "FolderB2": [],
+            "FolderA1": [
+                {
+                    "f": [
+                        folder_node("RootNode", "Outside1"),
+                        file_node("FileAaa1", "RootNode", "Zorblax.Station.S01E01.mkv", 700),
+                    ]
+                }
+            ],
+        },
+    )
+    answers = []
 
     with pytest.raises(ValueError, match="-3"):
-        list(get_info([f"https://mega.nz/file/AbCd1234#{link_key()}"]))
+        for answer in get_info(
+            [
+                f"https://mega.nz/file/AbCd1234#{link_key()}",
+                f"{refused_folder}/file/FileDdd4",
+                f"{folder}/file/FileAaa1",
+            ]
+        ):
+            answers.append(answer)
+
+    assert answers == [
+        ("Zorblax.Station.S01E01.mkv", 700, 2, f"{folder}/file/FileAaa1")
+    ]
 
 
 def test_files_of_folders_get_their_name_and_size_with_one_request_for_each_folder(

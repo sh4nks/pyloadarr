@@ -835,10 +835,20 @@ def get_info(urls):
             public[url] = (link["ID1"] or link["ID3"], link["K1"] or link["K3"])
 
     #: What is given back is kept as the answer for a while and written to the link
-    if public:
-        yield from public_file_info(public)
-    for (folder_id, folder_key), files in folders.items():
-        yield from folder_file_info(folder_id, folder_key, files)
+    lookups = [public_file_info(public)] if public else []
+    lookups += [
+        folder_file_info(folder_id, folder_key, files)
+        for (folder_id, folder_key), files in folders.items()
+    ]
+    failure = None
+    for lookup in lookups:
+        try:
+            yield from lookup
+        except Exception as exc:
+            #: The links of the other requests are still checked, the caller logs this
+            failure = failure or exc
+    if failure:
+        raise failure
 
 
 class MegaCoNz(BaseDownloader):
