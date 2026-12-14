@@ -271,6 +271,12 @@ class FileDatabaseMethods:
             "UPDATE links SET name=?, size=?, status=? WHERE url=? AND status IN (1,2,3,14)",
             data,
         )
+        #: A skipped, temporarily offline, failed or aborted link stays what it is,
+        #: an answer that found its file still gives it the name and the size
+        self.c.executemany(
+            "UPDATE links SET name=?, size=? WHERE url=? AND status IN (4,6,8,9)",
+            [(name, size, url) for name, size, status, url in data if status == 2],
+        )
         urls = [x[3] for x in data]
         placeholders = self._placeholders(urls)
         self.c.execute(f"SELECT id FROM links WHERE url IN ({placeholders})", urls)
