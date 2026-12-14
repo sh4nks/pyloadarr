@@ -1002,7 +1002,18 @@ class MegaCoNz(BaseDownloader):
         #: A link is named `<name>.crypted` until its file is decrypted. A file of that
         #: name is what an interrupted download left, check_exists() looks for the rest
         if not self.pyfile.name.endswith(self.FILE_SUFFIX):
-            super().check_duplicates()
+            return super().check_duplicates()
+
+        pack_folder = self.pyfile.package().folder
+        for pyfile in list(self.pyload.files.cache.values()):
+            #: waiting / starting / decrypting / merging / downloading
+            if (
+                pyfile != self.pyfile
+                and pyfile.name == self.pyfile.name
+                and pyfile.status in (5, 7, 10, 11, 12)
+                and pyfile.package().folder == pack_folder
+            ):
+                self.skip(pyfile.pluginname)
 
     def download_chunked(self, url, filename, file_size):
         """

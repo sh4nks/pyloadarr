@@ -55,3 +55,26 @@ def test_what_an_interrupted_download_left_is_not_taken_for_the_finished_file(
         (tmp_path / "Zorblax Station" / name).write_bytes(b"content")
 
     assert check_that_skips(plugin_for(tmp_path, link_name)) == skipped_by
+
+
+@pytest.mark.parametrize(
+    "name, folder, status, skipped_by",
+    [
+        (FILE, "Zorblax Station", 12, "check_duplicates"),
+        (FILE, "Zorblax Station", 9, None),
+        (FILE, "Paper Kites", 12, None),
+        ("Quux.mkv", "Zorblax Station", 12, None),
+    ],
+)
+def test_second_link_to_a_file_that_is_in_work_in_its_package_is_skipped(
+    tmp_path, name, folder, status, skipped_by
+):
+    plugin = plugin_for(tmp_path, f"{FILE}.crypted")
+    plugin.pyload.files.cache[2] = SimpleNamespace(
+        name=f"{name}.crypted",
+        status=status,
+        pluginname="MegaCoNz",
+        package=lambda: SimpleNamespace(folder=folder),
+    )
+
+    assert check_that_skips(plugin) == skipped_by
