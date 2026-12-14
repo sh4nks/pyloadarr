@@ -1,4 +1,4 @@
-{% set other_label = _('Packages') if destination == 'queue' else _('Queue') %}
+{% set other_label = _('Link Grabber') if destination == 'queue' else _('Queue') %}
 {% set can_extract = perms.STATUS and has_service('ExtractArchive.extract_package') %}
 {% set can_move_to_library = perms.STATUS and has_service('MediaLibrary.move_package') %}
 {% set status_tones = {0: 'ok', 1: 'danger', 6: 'danger', 8: 'danger', 9: 'danger', 7: 'active', 10: 'active', 12: 'active', 13: 'active'} %}

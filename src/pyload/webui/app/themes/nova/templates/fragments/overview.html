@@ -20,7 +20,7 @@
   hx-swap="morph:outerHTML">
   <div class="tiles">
   {{ tile(_('Queue'), overview.queue, url_for('app.queue'), with_progress=true) }}
-  {{ tile(_('Packages'), overview.collector, url_for('app.collector')) }}
+  {{ tile(_('Link Grabber'), overview.collector, url_for('app.collector')) }}
   {% if overview.free_space is not none %}
   <div class="tile">
     <span class="tile-label">{{ _('Free space') }}</span>

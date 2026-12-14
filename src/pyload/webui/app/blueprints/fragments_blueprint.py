@@ -312,7 +312,7 @@ def duplicate_links(lines: list[str]) -> dict[int, tuple[str, str]]:
     """
     links = [links_of(line) for line in lines]
     places = {
-        url: "{}: {}".format(_("Queue") if queue else _("Packages"), name)
+        url: "{}: {}".format(_("Queue") if queue else _("Link Grabber"), name)
         for url, name, queue in api.pyload.db.get_packages_of_links(
             [url for urls in links for url in urls]
         )

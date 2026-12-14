@@ -249,7 +249,7 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
     assert html.lstrip().startswith('<section id="overview"')
     assert _tile_texts(html) == [
         "Queue 3 / 6 links 2.00 KiB / 5.00 KiB · 2 packages",
-        "Packages 1 package 4 links · 2.00 KiB",
+        "Link Grabber 1 package 4 links · 2.00 KiB",
         "Free space 3.00 GiB Downloaded files",
     ]
     assert '<progress class="package-progress" max="6" value="3"' in html
@@ -995,7 +995,7 @@ def test_add_package_asks_about_links_that_are_already_there(
 
     assert "3 links are already there:" in html
     assert _duplicates(html) == [
-        ("http://localhost/one.bin", "Packages: nova &lt;first&gt;"),
+        ("http://localhost/one.bin", "Link Grabber: nova &lt;first&gt;"),
         ("http://localhost/three.bin", "Twice in these links"),
         ("http://localhost/two.bin", "Twice in these links"),
     ]
