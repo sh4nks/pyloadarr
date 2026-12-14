@@ -767,28 +767,23 @@ class MegaChunkedDownload:
         return self.chunks_downloaded
 
 
-def get_info(urls):
-    #: A file of a folder link needs the listing of its folder and is not asked for
-    public = {}
-    for url in urls:
-        link = re.match(MegaCoNz.__pattern__, url)
-        if link and (link["ID1"] or link["ID3"]):
-            public[url] = (link["ID1"] or link["ID3"], link["K1"] or link["K3"])
-    if not public:
-        return
-
+def api_answers(commands, **get):
     answers = json.loads(
         get_url(
             MegaClient.API_URL,
-            get={"id": random.randint(10 << 9, 10 ** 10)},
-            post=json.dumps([{"a": "g", "p": id} for id, key in public.values()]),
+            get={"id": random.randint(10 << 9, 10 ** 10), **get},
+            post=json.dumps(commands),
         )
     )
     if not isinstance(answers, list):
         #: An error code for the whole request, the next check may get an answer
         raise ValueError("Mega API error {}".format(answers))
 
-    #: What is given back is kept as the answer for a while and written to the link
+    return answers
+
+
+def public_file_info(public):
+    answers = api_answers([{"a": "g", "p": id} for id, key in public.values()])
     for url, file in zip(public, answers):
         if not isinstance(file, dict):
             continue
@@ -801,10 +796,55 @@ def get_info(urls):
             yield attr["n"], file["s"], 2, url
 
 
+def folder_file_info(folder_id, folder_key, files):
+    try:
+        key = MegaCrypto.base64_to_a32(folder_key)
+    except ValueError:
+        return
+    if len(key) != 4:
+        return
+
+    #: The listing that MegaCoNz.process asks for, with the names of all its files
+    listing = api_answers([{"a": "f", "c": 1, "r": 1, "ca": 1, "ssl": 1}], n=folder_id)[0]
+    if not isinstance(listing, dict):
+        return
+
+    root_handle = MegaCoNz.find_root_node(None, listing["f"])
+    for node in listing["f"]:
+        url = files.get(node["h"])
+        if url is None or node["t"] != 0 or ":" not in node["k"]:
+            continue
+        file_key = MegaCoNz.build_key_dict(None, node["k"]).get(root_handle)
+        attr = file_key and MegaCrypto.decrypt_attr(
+            node["a"], MegaCrypto.decrypt_key(file_key, key)
+        )
+        if attr:
+            yield attr["n"], node["s"], 2, url
+
+
+def get_info(urls):
+    public = {}
+    folders = {}
+    for url in urls:
+        link = re.match(MegaCoNz.__pattern__, url)
+        if not link:
+            continue
+        if link["NID"]:
+            folders.setdefault((link["ID2"], link["K2"]), {})[link["NID"]] = url
+        else:
+            public[url] = (link["ID1"] or link["ID3"], link["K1"] or link["K3"])
+
+    #: What is given back is kept as the answer for a while and written to the link
+    if public:
+        yield from public_file_info(public)
+    for (folder_id, folder_key), files in folders.items():
+        yield from folder_file_info(folder_id, folder_key, files)
+
+
 class MegaCoNz(BaseDownloader):
     __name__ = "MegaCoNz"
     __type__ = "downloader"
-    __version__ = "0.62"
+    __version__ = "0.63"
     __status__ = "testing"
 
     __pattern__ = r"https?://(?:www\.)?mega(?:\.co)?\.nz/(?:file/(?P<ID1>[\w^_]+)#(?P<K1>[\w\-,=]+)|folder/(?P<ID2>[\w^_]+)#(?P<K2>[\w\-,=]+)/file/(?P<NID>[\w^_]+)|#!(?P<ID3>[\w^_]+)!(?P<K3>[\w\-,=]+))"
@@ -953,9 +993,16 @@ class MegaCoNz(BaseDownloader):
                 else "",
                 name,
             )
-            if exists(dest_file):
+            #: Next to its `.crypted` file it was not decrypted to the end
+            if exists(dest_file) and not exists(dest_file + self.FILE_SUFFIX):
                 self.pyfile.name = name
                 self.skip(self._("File exists."))
+
+    def check_duplicates(self):
+        #: A link is named `<name>.crypted` until its file is decrypted. A file of that
+        #: name is what an interrupted download left, check_exists() looks for the rest
+        if not self.pyfile.name.endswith(self.FILE_SUFFIX):
+            super().check_duplicates()
 
     def download_chunked(self, url, filename, file_size):
         """
