@@ -1,9 +1,13 @@
+import contextlib
 import errno
 import logging
 import os
+import socket
 import threading
+from typing import Any
 
-from cheroot import wsgi
+from cheroot import makefile, wsgi
+from cheroot.server import HTTPConnection
 from cheroot.ssl.builtin import BuiltinSSLAdapter
 from werkzeug.serving import WSGIRequestHandler, run_simple
 
@@ -14,6 +18,21 @@ from .app import create_app
 
 class KeepAliveRequestHandler(WSGIRequestHandler):
     protocol_version = "HTTP/1.1"
+
+
+class StreamWriter(makefile.StreamWriter):
+    def close(self) -> None:
+        #: cheroot leaves this to Python, which closes the writer when it deletes it.
+        #: What a browser that left did not take is still unsent then, the socket
+        #: refuses it, and Python would report that on stderr.
+        with contextlib.suppress(OSError):
+            super().close()
+
+
+class Connection(HTTPConnection):
+    def __init__(self, server: Any, sock: socket.socket, makefile: Any) -> None:
+        super().__init__(server, sock, makefile)
+        self.wfile = StreamWriter(sock, "wb", self.wbufsize)
 
 
 # TODO: make configurable to serve API
@@ -57,6 +76,7 @@ class WebServerThread(threading.Thread):
             bind_addr, self.app, server_name="pyLoad/{}".format(self.pyload.version),
             request_queue_size=512
         )
+        self.server.ConnectionClass = Connection
 
         if self.use_ssl:
             if not (self.certfile and self.keyfile and os.path.exists(self.certfile) and os.path.exists(self.keyfile)):
