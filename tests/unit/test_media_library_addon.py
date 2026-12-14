@@ -199,6 +199,7 @@ def addon(folders):
         debug=0,
     )
     addon._ = str
+    addon.m = Mock()
     addon.lock = threading.Lock()
     addon.config = {
         "shows": str(folders / "shows"),
@@ -336,6 +337,7 @@ def test_service_moves_a_package_whose_move_failed(folders, addon):
 
     addon.package_finished(pypack)
     assert tree(folders) == ["downloads/Show.S01/Show.S01E01.mkv"]
+    assert [event for event, *_ in reported(addon)] == ["media_library_not_moved"]
 
     (folders / "shows").chmod(0o700)
     addon.move_package("7", 8)
@@ -369,6 +371,58 @@ def test_service_says_why_it_leaves_an_unfinished_package_with_archives(folders,
     assert [call.args[1] for call in addon.pyload.log.info.call_args_list] == [
         "Nothing moved, the package has archives and is not finished: Show.S01"
     ]
+
+
+def reported(addon):
+    return [call.args for call in addon.m.dispatch_event.call_args_list]
+
+
+def test_each_file_is_logged_and_reported_as_moved_or_as_skipped(folders, addon):
+    files = ["Show.S01E01.mkv", "Show.S01E02.mkv"]
+    pypack = downloading(folders, "Show.S01", files, files, done=files)
+    season = folders / "shows" / "Show" / "Season 01"
+    season.mkdir(parents=True)
+    (season / "Show.S01E01.mkv").write_bytes(b"in the library")
+
+    addon.package_finished(pypack)
+
+    assert [call.args[1] for call in addon.pyload.log.warning.call_args_list] == [
+        f"Skipped Show.S01E01.mkv, it already exists: {season / 'Show.S01E01.mkv'}"
+    ]
+    assert [call.args[1] for call in addon.pyload.log.info.call_args_list] == [
+        f"Moved Show.S01E02.mkv to {season / 'Show.S01E02.mkv'}"
+    ]
+    assert reported(addon) == [
+        (
+            "media_library_not_moved",
+            pypack,
+            f"Already exists: {season / 'Show.S01E01.mkv'}",
+        ),
+        ("media_library_moved", pypack, [season / "Show.S01E02.mkv"]),
+    ]
+
+
+@pytest.mark.parametrize(
+    "package_folder, shows, reason",
+    [
+        ("Show.S01", "missing", "Folder not found: {shows}"),
+        ("", "shows", "Package has no folder of its own"),
+    ],
+)
+def test_package_that_cannot_be_moved_is_reported_with_the_reason(
+    folders, addon, package_folder, shows, reason
+):
+    files = ["Show.S01E01.mkv"]
+    pypack = downloading(folders, "Show.S01", files, files, done=files)
+    pypack.folder = package_folder
+    addon.config["shows"] = str(folders / shows)
+
+    addon.package_finished(pypack)
+
+    assert reported(addon) == [
+        ("media_library_not_moved", pypack, reason.format(shows=folders / shows))
+    ]
+    assert tree(folders) == ["downloads/Show.S01/Show.S01E01.mkv"]
 
 
 def reported_errors(addon):

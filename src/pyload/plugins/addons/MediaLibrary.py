@@ -139,7 +139,7 @@ def plan_moves(source, name, shows, movies, season_style, downloading=()):
 class MediaLibrary(BaseAddon):
     __name__ = "MediaLibrary"
     __type__ = "addon"
-    __version__ = "0.01"
+    __version__ = "0.02"
     __status__ = "testing"
 
     __config__ = [
@@ -222,7 +222,9 @@ class MediaLibrary(BaseAddon):
         movies = self.config.get("movies")
         for library in (shows, movies):
             if library and not os.path.isdir(library):
-                self.log_error(self._("Folder not found: {}").format(library))
+                reason = self._("Folder not found: {}").format(library)
+                self.log_error(reason)
+                self.m.dispatch_event("media_library_not_moved", pypack, reason)
                 return
 
         if not pypack.folder:
@@ -230,6 +232,11 @@ class MediaLibrary(BaseAddon):
                 self._("Package has no folder of its own, nothing moved: {}").format(
                     pypack.name
                 )
+            )
+            self.m.dispatch_event(
+                "media_library_not_moved",
+                pypack,
+                self._("Package has no folder of its own"),
             )
             return
 
@@ -260,7 +267,6 @@ class MediaLibrary(BaseAddon):
 
         storage_folder = self.pyload.config.get("general", "storage_folder")
         source = Path(storage_folder, pypack.folder)
-        moved = []
         with self.lock:
             moves = plan_moves(
                 source,
@@ -270,14 +276,25 @@ class MediaLibrary(BaseAddon):
                 self.config.get("season_folder"),
                 downloading,
             )
+            moved = []
             try:
                 for path, new_path in moves:
                     if new_path.exists():
-                        self.log_warning(self._("Already exists: {}").format(new_path))
+                        self.log_warning(
+                            self._("Skipped {}, it already exists: {}").format(
+                                path.name, new_path
+                            )
+                        )
+                        self.m.dispatch_event(
+                            "media_library_not_moved",
+                            pypack,
+                            self._("Already exists: {}").format(new_path),
+                        )
                         continue
                     new_path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(path, new_path)
                     moved.append(new_path)
+                    self.log_info(self._("Moved {} to {}").format(path.name, new_path))
 
                 if moves:
                     for root, _, _ in os.walk(source, topdown=False):
@@ -289,12 +306,10 @@ class MediaLibrary(BaseAddon):
 
             except OSError as exc:
                 self.log_error(self._("Could not move {}").format(pypack.name), exc)
+                self.m.dispatch_event("media_library_not_moved", pypack, str(exc))
 
         if moved:
-            self.log_info(
-                self._("Moved {} to {}").format(
-                    pypack.name, os.path.commonpath([path.parent for path in moved])
-                )
-            )
-        elif episode is None and not moves and source.is_dir():
+            self.m.dispatch_event("media_library_moved", pypack, moved)
+
+        if episode is None and not moves and source.is_dir():
             self.log_info(self._("Nothing to move: {}").format(pypack.name))
