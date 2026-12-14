@@ -1,10 +1,10 @@
 {% extends theme('base.html') %}
 
-{% block title %}{{ _('Queue') if destination == 'queue' else _('Link Grabber') }} - {{ super() }}{% endblock %}
+{% block title %}{{ _('Downloads') if destination == 'queue' else _('Link Grabber') }} - {{ super() }}{% endblock %}
 
 {% block content %}
 <div class="page-header">
-  <h1>{{ _('Queue') if destination == 'queue' else _('Link Grabber') }}</h1>
+  <h1>{{ _('Downloads') if destination == 'queue' else _('Link Grabber') }}</h1>
   <input type="search" id="package-search" class="page-search" name="search" form="packages" autocomplete="off"
     value="{{ search }}"
     placeholder="{{ _('Search by name or folder') }}" aria-label="{{ _('Search by name or folder') }}"

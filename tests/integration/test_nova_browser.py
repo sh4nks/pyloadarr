@@ -804,7 +804,7 @@ def test_unreachable_server_gets_a_page_that_reloads_once_it_answers(browser, li
 
     context.set_offline(False)
     page.clock.run_for(OFFLINE_RETRY_MS)
-    expect(page).to_have_title("Queue - pyLoadarr")
+    expect(page).to_have_title("Downloads - pyLoadarr")
     context.close()
 
 

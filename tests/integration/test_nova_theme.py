@@ -248,7 +248,7 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
     assert response.status_code == 200
     assert html.lstrip().startswith('<section id="overview"')
     assert _tile_texts(html) == [
-        "Queue 3 / 6 links 2.00 KiB / 5.00 KiB · 2 packages",
+        "Downloads 3 / 6 links 2.00 KiB / 5.00 KiB · 2 packages",
         "Link Grabber 1 package 4 links · 2.00 KiB",
         "Free space 3.00 GiB Downloaded files",
     ]
@@ -263,11 +263,11 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
             [
                 (
                     "/queue?state=failed",
-                    "1 package in the queue has failed or offline links",
+                    "1 package in Downloads has failed or offline links",
                 ),
                 (
                     "/collector?state=failed",
-                    "2 collected packages have failed or offline links",
+                    "2 packages in the Link Grabber have failed or offline links",
                 ),
             ],
         ),
@@ -300,7 +300,7 @@ def test_overview_points_to_the_packages_with_failed_links(
 def test_overview_hides_free_space_without_status_permission(list_only_client):
     html = list_only_client.get("/fragments/overview").get_data(as_text=True)
 
-    assert "Queue" in html
+    assert "Downloads" in html
     assert "Free space" not in html
 
 
@@ -1886,7 +1886,7 @@ def test_move_online_links_only_puts_them_into_a_queued_package_of_the_same_kind
     ]
     assert (moved.dest, moved.folder, moved.password) == (1, left.folder, "secret")
     message = json.loads(response.headers["HX-Trigger"])["showToast"]["message"]
-    assert message == "Online links moved to the queue"
+    assert message == "Online links moved to Downloads"
 
 
 @pytest.mark.parametrize(

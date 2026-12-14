@@ -106,8 +106,8 @@ How it sorts a package:
 
 When a move fails, for example because pyLoadarr may not write to the library, the error
 is in the log and under "Recent activity" on the dashboard, and the files stay in the
-download folder. Once the cause is fixed, open the package in the queue and choose "Move
-to library" under "More". The addon also logs an error when it is switched on, or a
+download folder. Once the cause is fixed, open the package under "Downloads" and choose
+"Move to library" under "More". The addon also logs an error when it is switched on, or a
 library folder is changed, and it cannot write to that folder.
 
 The addon needs "Create folder for each package" (Settings, General), which is the default.

@@ -312,7 +312,7 @@ def duplicate_links(lines: list[str]) -> dict[int, tuple[str, str]]:
     """
     links = [links_of(line) for line in lines]
     places = {
-        url: "{}: {}".format(_("Queue") if queue else _("Link Grabber"), name)
+        url: "{}: {}".format(_("Downloads") if queue else _("Link Grabber"), name)
         for url, name, queue in api.pyload.db.get_packages_of_links(
             [url for urls in links for url in urls]
         )
@@ -557,7 +557,7 @@ def move_online_links(api: Api, package_id: int) -> None:
 
 SINGLE_PACKAGE_ACTIONS = {
     "move-online": Action(
-        "MODIFY", move_online_links, _l("Online links moved to the queue")
+        "MODIFY", move_online_links, _l("Online links moved to Downloads")
     ),
     "reverse": Action("MODIFY", reverse_links),
     "extract": Action("STATUS", extract_package, _l("Extraction started")),

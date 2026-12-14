@@ -36,7 +36,7 @@
 
   <fieldset class="choice">
     <legend>{{ _('Destination') }}</legend>
-    <label><input type="radio" name="destination" value="queue" {% if values.get('destination') != 'collector' %}checked{% endif %}> {{ _('Queue') }}</label>
+    <label><input type="radio" name="destination" value="queue" {% if values.get('destination') != 'collector' %}checked{% endif %}> {{ _('Downloads') }}</label>
     <label><input type="radio" name="destination" value="collector" {% if values.get('destination') == 'collector' %}checked{% endif %}> {{ _('Link Grabber') }}</label>
   </fieldset>
 
