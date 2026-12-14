@@ -34,6 +34,7 @@
   <div class="packages-body" hx-sync="closest form:queue all">
 
     {% if package_count %}
+    <div class="list-view">
     <fieldset id="state-filter" class="state-filter"
       hx-get="{{ url_for('fragments.packages', destination=destination) }}"
       hx-trigger="change" hx-include="closest form">
@@ -50,6 +51,26 @@
       </label>
       {% endfor %}
     </fieldset>
+    <label class="sort-by">
+      {{ _('Sort by') }}
+      <select id="package-sort" name="sort" autocomplete="off"
+        title="{{ _('Packages can be moved by hand in the manual order only') }}"
+        hx-get="{{ url_for('fragments.packages', destination=destination) }}"
+        hx-include="closest form">
+        {% for value, label in [
+          ('', _('Manual order')),
+          ('name', _('Name, A to Z')),
+          ('-name', _('Name, Z to A')),
+          ('-size', _('Size, largest first')),
+          ('size', _('Size, smallest first')),
+          ('-progress', _('Progress, most first')),
+          ('progress', _('Progress, least first')),
+        ] %}
+        <option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    </div>
     {% endif %}
 
     <div class="toolbar">
@@ -134,7 +155,9 @@
               {% endif %}
             </span>
           </span>
+          {% if not sort %}
           {{ order_controls({'endpoint': 'fragments.package_action', 'destination': destination, 'package_id': package.pid, 'action': 'order'}, packages, loop.index0, package.name) }}
+          {% endif %}
         </div>
 
         <progress class="package-progress" max="{{ package_progress.maximum or 1 }}" value="{{ package_progress.value }}"

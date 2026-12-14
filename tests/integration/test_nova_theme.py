@@ -2018,6 +2018,84 @@ def test_page_reads_the_list_state_from_its_address(user_client, packages_by_sta
     assert 'value="nova"' in html
 
 
+def _chosen_sort(html):
+    return re.search(
+        r'<select id="package-sort".*?<option value="([^"]*)" selected>', html, re.S
+    )[1]
+
+
+@pytest.mark.parametrize(
+    "sort, chosen, order",
+    [
+        ("name", "name", [2, 1, 0]),
+        ("-size", "-size", [1, 0, 2]),
+        ("-progress", "-progress", [2, 1, 0]),
+        ("nonsense", "", [0, 1, 2]),
+    ],
+)
+def test_list_is_sorted_by_name_size_or_progress(
+    user_client, pyload_core, add_collector_package, sort, chosen, order
+):
+    untouched = add_collector_package(
+        "nova part 10", ["http://localhost/ten-a.bin", "http://localhost/ten-b.bin"]
+    )
+    half = add_collector_package(
+        "Nova Part 9", ["http://localhost/nine-a.bin", "http://localhost/nine-b.bin"]
+    )
+    done = add_collector_package("nova part 2", ["http://localhost/two.bin"])
+    for link_id in _link_ids(pyload_core, untouched):
+        _store_link(pyload_core, link_id, "queued", 150)
+    _store_link(pyload_core, _link_ids(pyload_core, half)[0], "finished", 400)
+    _store_link(pyload_core, _link_ids(pyload_core, half)[1], "queued", 400)
+    _store_link(pyload_core, _link_ids(pyload_core, done)[0], "finished", 300)
+    packages = [untouched, half, done]
+
+    html = user_client.get(COLLECTOR, query_string={"sort": sort}).get_data(
+        as_text=True
+    )
+
+    listed = [pid for pid in _listed_package_ids(html) if pid in packages]
+    assert listed == [packages[position] for position in order]
+    assert _chosen_sort(html) == chosen
+
+
+def test_sorted_list_offers_no_reordering_of_its_packages(
+    user_client, add_collector_package
+):
+    package_id = add_collector_package("nova sorted")
+    shown = {"expanded": package_id}
+
+    by_hand = user_client.get(COLLECTOR, query_string=shown).get_data(as_text=True)
+    by_name = user_client.get(
+        COLLECTOR, query_string={**shown, "sort": "name"}
+    ).get_data(as_text=True)
+
+    assert "Move up: nova sorted" in by_hand
+    assert "Move up: nova sorted" not in by_name
+    assert "Move up: nova-a.bin" in by_name
+
+
+def test_list_has_the_order_of_the_last_visit_and_the_other_list_its_own(
+    user_client, pyload_core, add_collector_package
+):
+    second = add_collector_package("nova b")
+    first = add_collector_package("nova a")
+    queued = add_collector_package("nova queued")
+    pyload_core.api.move_packages(1, [queued])
+
+    user_client.get(COLLECTOR, query_string={"sort": "name"})
+    next_visit = user_client.get("/collector").get_data(as_text=True)
+    other_list = user_client.get("/queue").get_data(as_text=True)
+    user_client.get(COLLECTOR, query_string={"sort": ""})
+    visit_after_that = user_client.get("/collector").get_data(as_text=True)
+
+    listed = [pid for pid in _listed_package_ids(next_visit) if pid in (first, second)]
+    assert listed == [first, second]
+    assert _chosen_sort(next_visit) == "name"
+    assert _chosen_sort(other_list) == ""
+    assert _chosen_sort(visit_after_that) == ""
+
+
 @pytest.mark.parametrize(
     "action, method_name",
     [("restart", "restart_packages"), ("recheck", "recheck_packages")],

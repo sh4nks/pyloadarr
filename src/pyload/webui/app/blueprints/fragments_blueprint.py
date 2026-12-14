@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -713,6 +714,33 @@ def package_progress(
     )
 
 
+def natural(text: str) -> list[int | str]:
+    #: "Part 10" comes after "Part 9"
+    parts = re.split(r"(\d+)", text.casefold())
+    return [int(part) if index % 2 else part for index, part in enumerate(parts)]
+
+
+PACKAGE_SORT_KEYS: dict[str, Callable[[PackageData, PackageProgress], Any]] = {
+    "name": lambda package, progress: natural(package.name),
+    "size": lambda package, progress: package.sizetotal or 0,
+    "progress": lambda package, progress: progress.value / progress.maximum,
+}
+
+
+def requested_sort(destination: str) -> str:
+    """
+    The order asked for, or else the one this list had last in the session. A
+    leading "-" turns it around, and "" is the order the packages were given by hand.
+    """
+    remembered = f"sort_{destination}"
+    sort = flask.request.values.get("sort", flask.session.get(remembered, ""))
+    if sort.removeprefix("-") not in PACKAGE_SORT_KEYS:
+        sort = ""
+    if flask.session.get(remembered, "") != sort:
+        flask.session[remembered] = sort
+    return sort
+
+
 def packages_progress(
     packages: Sequence[PackageData], downloads: Sequence[DownloadInfo]
 ) -> dict[int, PackageProgress]:
@@ -759,12 +787,23 @@ def packages_context(
     selected = requested_ids("selected") & package_ids if keep_selection else set()
     ids_out_of_sight = {package.pid for package in all_packages} - package_ids
     downloads = api.status_downloads()
+    progress = packages_progress(packages, downloads)
+    sort = requested_sort(destination)
+    if sort:
+        sort_key = PACKAGE_SORT_KEYS[sort.removeprefix("-")]
+        #: Packages that are equal keep the order they were given by hand
+        packages = sorted(
+            packages,
+            key=lambda package: sort_key(package, progress[package.pid]),
+            reverse=sort.startswith("-"),
+        )
 
     return {
         "packages": packages,
         "package_count": len(all_packages),
         "search": search,
         "state": state,
+        "sort": sort,
         "state_counts": {
             name: sum(is_in(name, package) for package in all_packages)
             for name in PACKAGE_STATES
@@ -775,7 +814,7 @@ def packages_context(
         ),
         "destination": destination,
         "links": links,
-        "progress": packages_progress(packages, downloads),
+        "progress": progress,
         "chips": {
             package.pid: state_chips(
                 status_counts[package.pid], destination == "collector"

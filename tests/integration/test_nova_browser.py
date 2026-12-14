@@ -791,6 +791,27 @@ def refresh_packages(page):
     return refresh.value
 
 
+def test_chosen_order_sorts_the_list_and_stays_when_the_list_is_refreshed(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    add_collector_package("nova sort b")
+    add_collector_package("nova sort a")
+    page.goto(f"{live_server}/collector")
+    names = page.locator(".package-name", has_text="nova sort")
+    expect(names).to_have_text(["nova sort b", "nova sort a"])
+    page.locator(".package-toggle", has_text="nova sort b").click()
+    expect(page.locator(".package-details")).to_have_count(1)
+
+    page.select_option("#package-sort", "name")
+    expect(names).to_have_text(["nova sort a", "nova sort b"])
+    refresh_packages(page)
+
+    expect(names).to_have_text(["nova sort a", "nova sort b"])
+    expect(page.locator("#package-sort")).to_have_value("name")
+    expect(page.locator(".package-details")).to_have_count(1)
+
+
 def test_unreachable_server_gets_a_page_that_reloads_once_it_answers(browser, live_server, admin):
     context = browser.new_context(service_workers="allow")
     page = context.new_page()
