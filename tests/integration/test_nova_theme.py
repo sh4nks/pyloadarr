@@ -259,22 +259,37 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
     "link_counts, attention",
     [
         (
-            [(1, 8, 2), (1, 0, 1), (2, 0, 3), (3, 1, 1), (4, 6, 1), (5, 3, 4)],
+            [
+                (1, 8, 2),
+                (1, 0, 1),
+                (2, 0, 3),
+                (2, 9, 1),
+                (3, 1, 1),
+                (4, 6, 1),
+                (4, 9, 1),
+                (5, 3, 4),
+                (5, 9, 1),
+            ],
             [
                 (
                     "/queue?state=failed",
                     "1 package in Downloads has failed or offline links",
                 ),
+                ("/queue?state=stopped", "1 package in Downloads has stopped links"),
                 (
                     "/collector?state=failed",
                     "2 packages in the Link Grabber have failed or offline links",
                 ),
             ],
         ),
+        (
+            [(1, 9, 1)],
+            [("/queue?state=stopped", "1 package in Downloads has stopped links")],
+        ),
         ([(1, 0, 3), (2, 12, 1), (3, 2, 1), (4, 3, 1), (5, 4, 1)], []),
     ],
 )
-def test_overview_points_to_the_packages_with_failed_links(
+def test_overview_points_to_the_packages_with_failed_or_stopped_links(
     user_client, pyload_core, monkeypatch, link_counts, attention
 ):
     from pyload.core.datatypes.data import PackageData
@@ -293,7 +308,7 @@ def test_overview_points_to_the_packages_with_failed_links(
 
     html = user_client.get("/fragments/overview").get_data(as_text=True)
 
-    assert re.findall(r'<li><a href="([^"]+)">([^<]+)</a></li>', html) == attention
+    assert re.findall(r'<li><a href="([^"]+)"[^>]*>([^<]+)</a></li>', html) == attention
     assert ('id="attention"' in html) == bool(attention)
 
 
@@ -486,6 +501,7 @@ def test_downloads_fragment_lists_active_downloads(
     assert "<dt>Progress</dt>" not in html
     assert "2.00 KiB/s" in html
     assert '<a href="/queue?expanded=1#package-1">My package</a>' in html
+    assert 'hx-post="/fragments/downloads/1/stop"' in html
     assert 'class="empty"' not in html
 
 
@@ -763,14 +779,14 @@ def test_server_actions_reject_get(user_client):
     assert user_client.get("/fragments/server/pause").status_code == 405
 
 
-def test_abort_download_calls_the_api(user_client, pyload_core, monkeypatch):
-    aborted = []
-    monkeypatch.setattr(pyload_core.api, "stop_downloads", aborted.append)
+def test_stop_download_calls_the_api(user_client, pyload_core, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(pyload_core.api, "stop_files", stopped.append)
 
-    response = user_client.post("/fragments/downloads/42/abort")
+    response = user_client.post("/fragments/downloads/42/stop")
 
     assert response.status_code == 200
-    assert aborted == [[42]]
+    assert stopped == [[42]]
     assert (
         response.get_data(as_text=True).lstrip().startswith('<section id="downloads"')
     )
@@ -780,7 +796,7 @@ def test_abort_download_calls_the_api(user_client, pyload_core, monkeypatch):
     "path",
     [
         "/fragments/server/pause",
-        "/fragments/downloads/1/abort",
+        "/fragments/downloads/1/stop",
         "/fragments/packages",
         "/fragments/packages/queue/delete",
         "/fragments/packages/queue/1/delete",
@@ -802,7 +818,7 @@ def test_actions_require_their_permission(list_only_client):
     assert client.get("/fragments/status").status_code == 200
     assert client.post("/fragments/server/pause").status_code == 403
     assert client.post("/fragments/server/stop").status_code == 403
-    assert client.post("/fragments/downloads/1/abort").status_code == 403
+    assert client.post("/fragments/downloads/1/stop").status_code == 403
     assert (
         client.post(
             "/fragments/packages", data={"name": "x", "links": "http://x"}
@@ -1828,7 +1844,7 @@ def test_package_row_names_the_states_of_its_links(
     user_client, pyload_core, add_collector_package
 ):
     mixed = add_collector_package("nova mixed")
-    _store_links(pyload_core, mixed, "failed", "downloading", "finished")
+    _store_links(pyload_core, mixed, "failed", "downloading", "aborted")
     done = add_collector_package("nova done")
     _store_links(pyload_core, done, "finished", "finished", "skipped")
     untouched = add_collector_package("nova untouched")
@@ -1841,7 +1857,11 @@ def test_package_row_names_the_states_of_its_links(
     pyload_core.api.move_packages(1, [untouched, checked])
     queued_chips = _package_chips(user_client.get(QUEUE).get_data(as_text=True))
 
-    assert chips[mixed] == [("active", "1 downloading"), ("danger", "1 failed")]
+    assert chips[mixed] == [
+        ("active", "1 downloading"),
+        ("danger", "1 failed"),
+        ("idle", "1 stopped"),
+    ]
     assert chips[done] == [("ok", "2 finished")]
     assert chips[untouched] == [("idle", "3 unknown")]
     assert chips[checked] == [
@@ -1953,10 +1973,11 @@ def test_move_online_links_only_is_not_offered_in_the_queue(
 def packages_by_state(pyload_core, add_collector_package):
     packages = {
         state: add_collector_package(f"nova {state}")
-        for state in ("active", "failed", "finished", "untouched")
+        for state in ("active", "failed", "stopped", "finished", "untouched")
     }
     _store_links(pyload_core, packages["active"], "waiting")
     _store_links(pyload_core, packages["failed"], "offline")
+    _store_links(pyload_core, packages["stopped"], "aborted")
     _store_links(pyload_core, packages["finished"], "finished", "skipped", "finished")
     return packages
 
@@ -1966,9 +1987,10 @@ def packages_by_state(pyload_core, add_collector_package):
     [
         ("active", ["active"]),
         ("failed", ["failed"]),
+        ("stopped", ["stopped"]),
         ("finished", ["finished"]),
-        ("", ["active", "failed", "finished", "untouched"]),
-        ("no such state", ["active", "failed", "finished", "untouched"]),
+        ("", ["active", "failed", "stopped", "finished", "untouched"]),
+        ("no such state", ["active", "failed", "stopped", "finished", "untouched"]),
     ],
 )
 def test_state_filter_lists_the_packages_in_that_state(
@@ -1991,7 +2013,13 @@ def test_state_filter_counts_the_packages_of_each_state(user_client, packages_by
 
     counts = re.findall(r'(\w+) <span class="chip-count">(\d+)</span>', html)
 
-    assert counts == [("All", "4"), ("Active", "1"), ("Failed", "1"), ("Finished", "1")]
+    assert counts == [
+        ("All", "5"),
+        ("Active", "1"),
+        ("Failed", "1"),
+        ("Stopped", "1"),
+        ("Finished", "1"),
+    ]
 
 
 def test_state_without_a_package_says_so_and_keeps_the_filter(user_client, package_id):
@@ -2584,7 +2612,7 @@ def test_move_to_library_is_hidden_without_the_addon(
     assert user_client.post(f"{QUEUE}/{package_id}/library").status_code == 404
 
 
-def test_link_grabber_offers_restart_only_for_a_link_that_went_wrong(
+def test_link_grabber_offers_restart_only_for_a_link_that_went_wrong_and_no_stop(
     user_client, pyload_core, monkeypatch, add_collector_package
 ):
     for addon, method in [
@@ -2599,24 +2627,98 @@ def test_link_grabber_offers_restart_only_for_a_link_that_went_wrong(
 
     def offered(html):
         return re.findall(
-            r'id="((?:bulk|links|package|file)-(?:restart|extract|library)[-\d]*)"', html
+            r'id="((?:(?:bulk|links|package|file)-)?'
+            r'(?:restart|stop|resume|extract|library)[-\w]*)"',
+            html,
         )
 
     collected = user_client.get(COLLECTOR, query_string=shown).get_data(as_text=True)
     pyload_core.api.move_packages(1, [package_id])
     downloads = user_client.get(QUEUE, query_string=shown).get_data(as_text=True)
 
-    assert offered(collected) == [f"file-restart-{failed}", f"file-restart-{aborted}"]
+    assert offered(collected) == [
+        "resume-stopped",
+        "restart-failed",
+        f"package-resume-{package_id}",
+        f"file-restart-{failed}",
+        f"file-resume-{aborted}",
+    ]
     assert offered(downloads) == [
         "bulk-restart",
+        "resume-stopped",
+        "restart-failed",
+        f"package-stop-{package_id}",
+        f"package-resume-{package_id}",
         f"package-restart-{package_id}",
         f"package-extract-{package_id}",
         f"package-library-{package_id}",
         f"links-restart-{package_id}",
+        f"file-stop-{queued}",
         f"file-restart-{queued}",
         f"file-restart-{failed}",
-        f"file-restart-{aborted}",
+        f"file-resume-{aborted}",
     ]
+
+
+def test_list_without_a_link_to_stop_or_to_resume_offers_neither(
+    user_client, pyload_core, add_collector_package
+):
+    package_id = add_collector_package("nova done")
+    _store_links(pyload_core, package_id, "finished", "failed", "skipped")
+    pyload_core.api.move_packages(1, [package_id])
+
+    html = user_client.get(QUEUE, query_string={"expanded": package_id}).get_data(
+        as_text=True
+    )
+
+    assert f'id="package-details-{package_id}"' in html
+    assert re.findall(r'id="[\w-]*(?:stop|resume)[\w-]*"', html) == []
+
+
+def test_package_is_stopped_and_resumed_without_its_finished_and_failed_links(
+    user_client, pyload_core, add_collector_package
+):
+    package_id = add_collector_package("nova held")
+    other_id = add_collector_package("nova other")
+    _store_links(pyload_core, package_id, "queued", "finished", "failed")
+    pyload_core.api.move_packages(1, [package_id, other_id])
+    links = _link_ids(pyload_core, package_id) + _link_ids(pyload_core, other_id)[:1]
+
+    def statuses():
+        return [_link_status(pyload_core, link_id) for link_id in links]
+
+    user_client.post(f"{QUEUE}/{package_id}/stop")
+    after_stop = statuses()
+    _store_link(pyload_core, links[-1], "aborted", 0)
+    user_client.post(f"{QUEUE}/{package_id}/resume")
+
+    assert after_stop == [9, 0, 8, 3]
+    assert statuses() == [3, 0, 8, 9]
+
+
+def test_link_is_stopped_alone(user_client, pyload_core, add_collector_package):
+    package_id = add_collector_package("nova held")
+    pyload_core.api.move_packages(1, [package_id])
+    first, second, _ = _link_ids(pyload_core, package_id)
+
+    user_client.post(f"{QUEUE}/files/{first}/stop")
+
+    assert [_link_status(pyload_core, link_id) for link_id in (first, second)] == [9, 3]
+
+
+def test_resume_stopped_resumes_the_stopped_links_of_its_list_only(
+    user_client, pyload_core, add_collector_package
+):
+    queued_id = add_collector_package("nova queued")
+    collected_id = add_collector_package("nova collected")
+    _store_links(pyload_core, queued_id, "aborted", "failed")
+    _store_links(pyload_core, collected_id, "aborted")
+    pyload_core.api.move_packages(1, [queued_id])
+    links = _link_ids(pyload_core, queued_id)[:2] + _link_ids(pyload_core, collected_id)[:1]
+
+    user_client.post(f"{QUEUE}/resume-stopped")
+
+    assert [_link_status(pyload_core, link_id) for link_id in links] == [3, 8, 9]
 
 
 def test_move_to_library_calls_the_addon(user_client, pyload_core, monkeypatch, package_id):

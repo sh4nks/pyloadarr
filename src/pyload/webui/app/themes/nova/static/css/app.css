@@ -603,7 +603,12 @@ input[type="file"] {
   width: 0.55rem;
   height: 0.55rem;
   border-radius: 50%;
-  background: var(--danger);
+  background: currentColor;
+}
+
+/* A stopped link waits for its resume, nothing went wrong */
+.attention a.attention-stopped {
+  color: var(--text-muted);
 }
 
 .tile {

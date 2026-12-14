@@ -3,7 +3,7 @@
 {% set in_downloads = destination == 'queue' %}
 {% set can_extract = in_downloads and perms.STATUS and has_service('ExtractArchive.extract_package') %}
 {% set can_move_to_library = in_downloads and perms.STATUS and has_service('MediaLibrary.move_package') %}
-{% set status_tones = {0: 'ok', 2: 'ok', 1: 'danger', 6: 'danger', 8: 'danger', 9: 'danger', 7: 'active', 10: 'active', 12: 'active', 13: 'active'} %}
+{% set status_tones = {0: 'ok', 2: 'ok', 1: 'danger', 6: 'danger', 8: 'danger', 7: 'active', 10: 'active', 12: 'active', 13: 'active'} %}
 
 {% macro order_controls(endpoint_values, siblings, index, label) %}
 {% if perms.MODIFY %}
@@ -45,6 +45,7 @@
         ('', _('All'), package_count),
         ('active', _('Active'), state_counts.active),
         ('failed', _('Failed'), state_counts.failed),
+        ('stopped', _('Stopped'), state_counts.stopped),
         ('finished', _('Finished'), state_counts.finished),
       ] %}
       <label class="chip">
@@ -104,6 +105,11 @@
       <span id="package-matches" class="match-count">{{ packages|length }} / {{ package_count }} {{ _('packages match') }}</span>
       {% endif %}
       <span class="toolbar-end">
+        {% if perms.MODIFY and stopped_links %}
+        <button type="button" id="resume-stopped" class="button button-small"
+          title="{{ _('The stopped links of this list go on where they were') }}"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='resume-stopped') }}">{{ _('Resume Stopped') }}</button>
+        {% endif %}
         {% if perms.MODIFY %}
         <button type="button" id="restart-failed" class="button button-small"
           hx-post="{{ url_for('fragments.packages_action', destination=destination, action='restart-failed') }}">{{ _('Restart Failed') }}</button>
@@ -187,6 +193,17 @@
             {% if destination == 'collector' and package.pid in partly_online %}
             <button type="button" id="package-move-online-{{ package.pid }}" class="button button-small"
               hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='move-online') }}">{{ _('Move online links only') }}</button>
+            {% endif %}
+            {% set link_statuses = links[package.pid]|map(attribute='status')|map('int')|list %}
+            {% if in_downloads and link_statuses|reject('in', [0, 1, 4, 6, 8, 9])|list %}
+            <button type="button" id="package-stop-{{ package.pid }}" class="button button-small"
+              title="{{ _('Its downloads stop and keep what they loaded, nothing else of it starts') }}"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='stop') }}">{{ _('Stop') }}</button>
+            {% endif %}
+            {% if 9 in link_statuses %}
+            <button type="button" id="package-resume-{{ package.pid }}" class="button button-small"
+              title="{{ _('Its stopped links go on where they were') }}"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='resume') }}">{{ _('Resume') }}</button>
             {% endif %}
             {% endif %}
             {% if perms.MODIFY or can_extract or can_move_to_library %}
@@ -272,6 +289,11 @@
               <span class="link-meta">{{ download.format_size if download else link.format_size }} &middot; {{ link.plugin }}</span>
               <span class="link-actions">
                 {% if perms.MODIFY %}
+                {% if in_downloads and link.status|int not in [0, 1, 4, 6, 8, 9] %}
+                <button type="button" id="file-stop-{{ link.fid }}" class="button button-small"
+                  title="{{ _('Stops and keeps what it loaded') }}"
+                  hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='stop') }}">{{ _('Stop') }}</button>
+                {% endif %}
                 {% if takes == 'unskip' %}
                 <button type="button" id="file-unskip-{{ link.fid }}" class="button button-small"
                   title="{{ _('Download this link after all') }}"
@@ -282,7 +304,11 @@
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='skip') }}">{{ _('Skip') }}</button>
                 {% endif %}
                 {# There a link goes wrong when its folder link cannot be decrypted, a restart tries that again #}
-                {% if in_downloads or link.status|int in [6, 8, 9] %}
+                {% if link.status|int == 9 %}
+                <button type="button" id="file-resume-{{ link.fid }}" class="button button-small"
+                  title="{{ _('Goes on where it was') }}"
+                  hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='restart') }}">{{ _('Resume') }}</button>
+                {% elif in_downloads or link.status|int in [6, 8] %}
                 <button type="button" id="file-restart-{{ link.fid }}" class="button button-small"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='restart') }}">{{ _('Restart') }}</button>
                 {% endif %}

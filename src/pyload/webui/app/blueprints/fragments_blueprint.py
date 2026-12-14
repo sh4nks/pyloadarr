@@ -221,9 +221,9 @@ def overview() -> dict[str, Any]:
     queue, collector = api.get_queue(), api.get_collector()
     status_counts = link_status_counts()
 
-    def with_failed_links(packages: Sequence[PackageData]) -> int:
+    def in_state(state: str, packages: Sequence[PackageData]) -> int:
         return sum(
-            PACKAGE_STATES["failed"](status_counts[package.pid].keys())
+            PACKAGE_STATES[state](status_counts[package.pid].keys())
             for package in packages
         )
 
@@ -232,9 +232,10 @@ def overview() -> dict[str, Any]:
         "collector": totals_of(collector),
         "free_space": api.free_space() if current_user.can("STATUS") else None,
         "failed": {
-            "queue": with_failed_links(queue),
-            "collector": with_failed_links(collector),
+            "queue": in_state("failed", queue),
+            "collector": in_state("failed", collector),
         },
+        "stopped": in_state("stopped", queue),
     }
 
 
@@ -265,13 +266,13 @@ def activity() -> ResponseReturnValue:
 
 
 @bp.route(
-    "/downloads/<int:file_id>/abort",
+    "/downloads/<int:file_id>/stop",
     methods=["POST"],
-    endpoint="abort_download",
+    endpoint="stop_download",
 )
 @fragment("MODIFY")
-def abort_download(file_id: int) -> ResponseReturnValue:
-    api.stop_downloads([file_id])
+def stop_download(file_id: int) -> ResponseReturnValue:
+    api.stop_files([file_id])
     return render_downloads()
 
 
@@ -491,6 +492,30 @@ def delete_offline_links(api: Api, destination: str) -> None:
     )
 
 
+def resume_stopped_links(api: Api, destination: str) -> None:
+    load = api.get_queue_data if destination == "queue" else api.get_collector_data
+    api.restart_files(
+        [
+            link.fid
+            for package in load()
+            for link in package.links or []
+            if link.status == DownloadStatus.ABORTED
+        ]
+    )
+
+
+def stop_package(api: Api, package_id: int) -> None:
+    #: The links that wait are stopped with the running ones, or they would start next
+    api.stop_files([link.fid for link in api.get_package_data(package_id).links or []])
+
+
+def resume_package(api: Api, package_id: int) -> None:
+    links = api.get_package_data(package_id).links or []
+    api.restart_files(
+        [link.fid for link in links if link.status == DownloadStatus.ABORTED]
+    )
+
+
 def delete_links(api: Api, file_ids: list[int]) -> None:
     api.stop_downloads(file_ids)
     api.delete_files(file_ids)
@@ -509,6 +534,9 @@ LIST_ACTIONS = {
     ),
     "delete-offline": Action(
         "DELETE", delete_offline_links, _l("Offline links deleted")
+    ),
+    "resume-stopped": Action(
+        "MODIFY", resume_stopped_links, _l("Stopped links resumed")
     ),
 }
 
@@ -560,6 +588,8 @@ SINGLE_PACKAGE_ACTIONS = {
     "move-online": Action(
         "MODIFY", move_online_links, _l("Online links moved to Downloads")
     ),
+    "stop": Action("MODIFY", stop_package, _l("Stopped")),
+    "resume": Action("MODIFY", resume_package, _l("Resumed")),
     "reverse": Action("MODIFY", reverse_links),
     "extract": Action("STATUS", extract_package, _l("Extraction started")),
     "library": Action("STATUS", move_to_library, _l("Move to the library started")),
@@ -575,6 +605,9 @@ LINK_ACTIONS = {
     ),
     "unskip": Action(
         "MODIFY", lambda api, file_ids: api.unskip_files(file_ids), _l("Unskipped")
+    ),
+    "stop": Action(
+        "MODIFY", lambda api, file_ids: api.stop_files(file_ids), _l("Stopped")
     ),
     "restart": Action(
         "MODIFY", lambda api, file_ids: api.restart_files(file_ids), _l("Restarted")
@@ -622,7 +655,6 @@ IN_WORK = (
 )
 FAILED = (
     DownloadStatus.FAILED,
-    DownloadStatus.ABORTED,
     DownloadStatus.OFFLINE,
     DownloadStatus.TEMPOFFLINE,
 )
@@ -631,6 +663,7 @@ DONE = {DownloadStatus.FINISHED, DownloadStatus.SKIPPED}
 PACKAGE_STATES: dict[str, Callable[[Set[int]], bool]] = {
     "active": lambda statuses: not statuses.isdisjoint(IN_WORK),
     "failed": lambda statuses: not statuses.isdisjoint(FAILED),
+    "stopped": lambda statuses: DownloadStatus.ABORTED in statuses,
     "finished": lambda statuses: bool(statuses) and statuses <= DONE,
 }
 
@@ -648,7 +681,7 @@ def link_status_counts() -> defaultdict[int, dict[int, int]]:
 
 
 def state_chips(counts: Mapping[int, int], collected: bool) -> list[tuple[int, int]]:
-    shown: tuple[int, ...] = IN_WORK + FAILED
+    shown: tuple[int, ...] = IN_WORK + FAILED + (DownloadStatus.ABORTED,)
     if counts.keys() <= DONE:
         shown += (DownloadStatus.FINISHED,)
     chips = [(status, counts[status]) for status in shown if status in counts]
@@ -810,6 +843,10 @@ def packages_context(
         },
         "offline_links": sum(
             status_counts[package.pid].get(DownloadStatus.OFFLINE, 0)
+            for package in all_packages
+        ),
+        "stopped_links": sum(
+            status_counts[package.pid].get(DownloadStatus.ABORTED, 0)
             for package in all_packages
         ),
         "destination": destination,

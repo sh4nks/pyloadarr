@@ -31,10 +31,13 @@
   </div>
   {% endif %}
   </div>
-  {% if overview.failed.queue or overview.failed.collector %}
+  {% if overview.failed.queue or overview.failed.collector or overview.stopped %}
   <ul id="attention" class="attention" aria-label="{{ _('Needs attention') }}">
     {% if overview.failed.queue %}
     <li><a href="{{ url_for('app.queue', state='failed') }}">{{ ngettext('%(num)d package in Downloads has failed or offline links', '%(num)d packages in Downloads have failed or offline links', overview.failed.queue) }}</a></li>
+    {% endif %}
+    {% if overview.stopped %}
+    <li><a href="{{ url_for('app.queue', state='stopped') }}" class="attention-stopped">{{ ngettext('%(num)d package in Downloads has stopped links', '%(num)d packages in Downloads have stopped links', overview.stopped) }}</a></li>
     {% endif %}
     {% if overview.failed.collector %}
     <li><a href="{{ url_for('app.collector', state='failed') }}">{{ ngettext('%(num)d package in the Link Grabber has failed or offline links', '%(num)d packages in the Link Grabber have failed or offline links', overview.failed.collector) }}</a></li>
