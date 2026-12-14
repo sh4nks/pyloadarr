@@ -1478,7 +1478,7 @@ def test_stream_names_everything_first_and_then_what_changed(
         b"event: downloadsChanged\ndata:\n\n"
         b"event: packagesChanged\ndata:\n\n"
     )
-    assert b":\n\n" in itertools.islice(chunks, 20)
+    assert b"event: alive\ndata:\n\n" in itertools.islice(chunks, 20)
 
     add_collector_package()
 

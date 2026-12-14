@@ -888,7 +888,9 @@ def test_idle_page_polls_only_every_ten_seconds(page, live_server, admin):
 
 
 def follows_the_stream(page):
-    page.wait_for_function("changeStream.readyState === EventSource.OPEN")
+    page.wait_for_function(
+        "changeStream.readyState === EventSource.OPEN && lastStreamEvent > 0"
+    )
 
 
 def test_change_on_the_server_reaches_the_page_through_the_stream(
@@ -910,8 +912,29 @@ def test_page_that_follows_the_stream_does_not_poll(page, live_server, admin, ch
     status_requests = record_status_requests(page)
 
     page.clock.run_for(3 * STATUS_POLL_MS)
+    quiet_since = page.evaluate("Date.now()")
+    wait_until(lambda: page.evaluate("lastStreamEvent") >= quiet_since)
+    page.clock.run_for(3 * STATUS_POLL_MS)
 
     assert status_requests() == 0
+
+
+def test_page_polls_only_while_an_open_stream_brings_no_events(page, live_server, admin):
+    page.add_init_script(
+        "window.EventSource = class extends EventTarget {"
+        " static OPEN = 1; readyState = 1; close() {} };"
+    )
+    page.clock.install()
+    sign_in(page, live_server)
+    status_requests = record_status_requests(page)
+
+    page.clock.run_for(STATUS_POLL_MS + POLL_DELAY_MARGIN_MS)
+    wait_until(lambda: status_requests() == 1)
+
+    page.clock.run_for(IDLE_POLL_MS - STATUS_POLL_MS)
+    page.evaluate("changeStream.dispatchEvent(new Event('downloadsChanged'))")
+    page.clock.run_for(2 * STATUS_POLL_MS)
+    assert status_requests() == 1
 
 
 def test_change_during_a_drag_is_shown_once_the_drag_is_over(

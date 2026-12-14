@@ -85,6 +85,7 @@ if ("serviceWorker" in navigator) {
 const CHANGE_EVENTS = ["statusChanged", "downloadsChanged", "packagesChanged"];
 
 let changeStream = null;
+let lastStreamEvent = 0;
 const changesDuringDrag = new Set();
 
 function announceChange(name) {
@@ -107,8 +108,14 @@ function followChanges() {
   const url = document.body.dataset.eventsUrl;
   changeStream?.close();
   changeStream = url && document.visibilityState === "visible" ? new EventSource(url) : null;
+  changeStream?.addEventListener("alive", () => {
+    lastStreamEvent = Date.now();
+  });
   CHANGE_EVENTS.forEach((name) => {
-    changeStream?.addEventListener(name, () => announceChange(name));
+    changeStream?.addEventListener(name, () => {
+      lastStreamEvent = Date.now();
+      announceChange(name);
+    });
   });
 }
 
@@ -120,7 +127,9 @@ const IDLE_POLL_MS = 10000;
 const lastPolls = new WeakMap();
 
 function isPollDue(element) {
-  if (changeStream?.readyState === EventSource.OPEN) {
+  // A proxy can hold back the events of an open stream; the server sends one every two seconds.
+  const isStreamSilent = Date.now() - lastStreamEvent > 10000;
+  if (changeStream?.readyState === EventSource.OPEN && !isStreamSilent) {
     return false;
   }
 

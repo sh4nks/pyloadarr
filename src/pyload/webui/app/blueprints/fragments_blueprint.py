@@ -145,7 +145,8 @@ free_change_streams = threading.BoundedSemaphore(MAX_CHANGE_STREAMS)
 def change_events(versions: Mapping[str, Callable[[], object]]) -> Iterator[str]:
     """
     Server-sent events that name what changed since the last look, all of it at the
-    start. A comment line in between shows whether the browser still listens.
+    start. An "alive" event in between shows the page that the stream gets through
+    to it, and the server whether the browser still listens.
     """
     shown: dict[str, object] = {}
     while not api.pyload.exiting:
@@ -155,7 +156,10 @@ def change_events(versions: Mapping[str, Callable[[], object]]) -> Iterator[str]
             if name not in shown or shown[name] != version:
                 shown[name] = version
                 changed.append(name)
-        yield "".join(f"event: {name}\ndata:\n\n" for name in changed) or ":\n\n"
+        yield (
+            "".join(f"event: {name}\ndata:\n\n" for name in changed)
+            or "event: alive\ndata:\n\n"
+        )
         time.sleep(CHANGE_CHECK_SECONDS)
 
 
