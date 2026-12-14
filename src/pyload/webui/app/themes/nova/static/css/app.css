@@ -845,6 +845,12 @@ input.page-search {
   display: none;
 }
 
+/* Of Skip and Unskip only what one of the selected links can take */
+.package-details:not(:has(.link[data-takes="skip"] > input:checked)) [id^="links-skip-"],
+.package-details:not(:has(.link[data-takes="unskip"] > input:checked)) [id^="links-unskip-"] {
+  display: none;
+}
+
 .link-toolbar {
   display: flex;
   flex-wrap: wrap;

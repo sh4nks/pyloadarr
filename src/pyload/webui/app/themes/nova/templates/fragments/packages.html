@@ -237,7 +237,8 @@
           {% endif %}
           <ol class="link-list" data-sortable>
             {% for link in package_links %}
-            <li id="file-{{ link.fid }}" class="link" data-sortable-item data-order="{{ link.order }}"
+            {% set takes = 'unskip' if link.status|int == 4 else 'skip' if link.status|int != 0 else '' %}
+            <li id="file-{{ link.fid }}" class="link" data-sortable-item data-order="{{ link.order }}" data-takes="{{ takes }}"
               data-order-url="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='order') }}">
               {% if perms.MODIFY or perms.DELETE %}
               <input type="checkbox" name="selected_links" value="{{ link.fid }}" aria-label="{{ _('Select') }}: {{ link.name }}"
@@ -263,11 +264,11 @@
               <span class="link-meta">{{ download.format_size if download else link.format_size }} &middot; {{ link.plugin }}</span>
               <span class="link-actions">
                 {% if perms.MODIFY %}
-                {% if link.status|int == 4 %}
+                {% if takes == 'unskip' %}
                 <button type="button" id="file-unskip-{{ link.fid }}" class="button button-small"
                   title="{{ _('Download this link after all') }}"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='unskip') }}">{{ _('Unskip') }}</button>
-                {% elif link.status|int != 0 %}
+                {% elif takes == 'skip' %}
                 <button type="button" id="file-skip-{{ link.fid }}" class="button button-small"
                   title="{{ _('Do not download this link') }}"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='skip') }}">{{ _('Skip') }}</button>

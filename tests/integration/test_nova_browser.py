@@ -512,6 +512,31 @@ def test_selected_links_are_skipped_together(
     assert [link.status == 4 for link in links] == [True, False, True]
 
 
+def test_selected_links_are_offered_skip_or_unskip_only_if_one_of_them_can_take_it(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    package_id = add_collector_package("nova-takes")
+    links = pyload_core.api.get_package_data(package_id).links
+    skipped, queued, _ = sorted(links, key=lambda link: link.order)
+    pyload_core.api.skip_files([skipped.fid])
+    page.goto(f"{live_server}/collector?expanded={package_id}")
+    skip = page.locator(f"#links-skip-{package_id}")
+    unskip = page.locator(f"#links-unskip-{package_id}")
+
+    page.check(f"#file-{skipped.fid} > input")
+    expect(unskip).to_be_visible()
+    expect(skip).to_be_hidden()
+
+    page.check(f"#file-{queued.fid} > input")
+    expect(unskip).to_be_visible()
+    expect(skip).to_be_visible()
+
+    page.uncheck(f"#file-{skipped.fid} > input")
+    expect(unskip).to_be_hidden()
+    expect(skip).to_be_visible()
+
+
 def test_package_menu_opens_under_its_button_and_closes_after_an_action(
     signed_in_page, live_server, add_collector_package
 ):
