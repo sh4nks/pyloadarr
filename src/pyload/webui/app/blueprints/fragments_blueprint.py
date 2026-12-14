@@ -532,7 +532,33 @@ PACKAGE_ACTIONS = {
     "delete": Action("DELETE", delete_packages, _l("Deleted")),
 }
 
+def move_online_links(api: Api, package_id: int) -> None:
+    package = api.get_package_data(package_id)
+    links = sorted(package.links or [], key=attrgetter("order"))
+    online = [link for link in links if link.status == DownloadStatus.ONLINE]
+    others = [link for link in links if link.status != DownloadStatus.ONLINE]
+    if not others:
+        api.move_packages(Destination.QUEUE, [package_id])
+        return
+    if not online:
+        return
+
+    queued = api.pyload.files.add_package(
+        package.name, package.folder, Destination.QUEUE
+    )
+    api.set_package_data(queued, {"password": package.password})
+    api.move_files([link.fid for link in online], queued)
+    #: A moved link keeps its place in the order, which leaves gaps in both packages
+    for moved in (online, others):
+        for position, link in enumerate(moved):
+            if link.order != position:
+                api.order_file(link.fid, position)
+
+
 SINGLE_PACKAGE_ACTIONS = {
+    "move-online": Action(
+        "MODIFY", move_online_links, _l("Online links moved to the queue")
+    ),
     "reverse": Action("MODIFY", reverse_links),
     "extract": Action("STATUS", extract_package, _l("Extraction started")),
     "library": Action("STATUS", move_to_library, _l("Move to the library started")),
@@ -620,11 +646,22 @@ def link_status_counts() -> defaultdict[int, dict[int, int]]:
     return counts
 
 
-def state_chips(counts: Mapping[int, int]) -> list[tuple[int, int]]:
+def state_chips(counts: Mapping[int, int], collected: bool) -> list[tuple[int, int]]:
     shown: tuple[int, ...] = IN_WORK + FAILED
     if counts.keys() <= DONE:
         shown += (DownloadStatus.FINISHED,)
-    return [(status, counts[status]) for status in shown if status in counts]
+    chips = [(status, counts[status]) for status in shown if status in counts]
+    if collected:
+        #: A collected link stays queued until its online check has an answer
+        unknown = counts.get(DownloadStatus.QUEUED, 0) + counts.get(
+            DownloadStatus.UNKNOWN, 0
+        )
+        chips = [
+            (DownloadStatus.ONLINE, counts.get(DownloadStatus.ONLINE, 0)),
+            *chips,
+            (DownloadStatus.UNKNOWN, unknown),
+        ]
+    return [(status, count) for status, count in chips if count]
 
 
 class PackageProgress(NamedTuple):
@@ -740,8 +777,17 @@ def packages_context(
         "links": links,
         "progress": packages_progress(packages, downloads),
         "chips": {
-            package.pid: state_chips(status_counts[package.pid])
+            package.pid: state_chips(
+                status_counts[package.pid], destination == "collector"
+            )
             for package in packages
+        },
+        "partly_online": {
+            package.pid
+            for package in packages
+            if 0
+            < status_counts[package.pid].get(DownloadStatus.ONLINE, 0)
+            < sum(status_counts[package.pid].values())
         },
         "status_names": api.pyload.files.status_msg,
         "downloads": {download.fid: download for download in downloads},

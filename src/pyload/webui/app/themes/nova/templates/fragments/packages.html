@@ -1,7 +1,7 @@
 {% set other_label = _('Link Grabber') if destination == 'queue' else _('Queue') %}
 {% set can_extract = perms.STATUS and has_service('ExtractArchive.extract_package') %}
 {% set can_move_to_library = perms.STATUS and has_service('MediaLibrary.move_package') %}
-{% set status_tones = {0: 'ok', 1: 'danger', 6: 'danger', 8: 'danger', 9: 'danger', 7: 'active', 10: 'active', 12: 'active', 13: 'active'} %}
+{% set status_tones = {0: 'ok', 2: 'ok', 1: 'danger', 6: 'danger', 8: 'danger', 9: 'danger', 7: 'active', 10: 'active', 12: 'active', 13: 'active'} %}
 
 {% macro order_controls(endpoint_values, siblings, index, label) %}
 {% if perms.MODIFY %}
@@ -157,6 +157,10 @@
               hx-target="#edit-package" hx-swap="innerHTML">{{ _('Edit') }}</button>
             <button type="button" id="package-move-{{ package.pid }}" class="button button-small"
               hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='move') }}">{{ _('Move to') }} {{ other_label }}</button>
+            {% if destination == 'collector' and package.pid in partly_online %}
+            <button type="button" id="package-move-online-{{ package.pid }}" class="button button-small"
+              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='move-online') }}">{{ _('Move online links only') }}</button>
+            {% endif %}
             {% endif %}
             {% if perms.MODIFY or can_extract or can_move_to_library %}
             <button type="button" id="package-more-{{ package.pid }}" class="button button-small menu-button"

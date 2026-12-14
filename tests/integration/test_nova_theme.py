@@ -1343,6 +1343,7 @@ def test_anonymous_fragment_response_carries_no_csrf_token(anonymous_client):
 
 
 COLLECTOR = "/fragments/packages/collector"
+QUEUE = "/fragments/packages/queue"
 PACKAGE_LINKS = [
     "http://localhost/nova-a.bin",
     "http://localhost/nova-b.bin",
@@ -1831,12 +1832,121 @@ def test_package_row_names_the_states_of_its_links(
     done = add_collector_package("nova done")
     _store_links(pyload_core, done, "finished", "finished", "skipped")
     untouched = add_collector_package("nova untouched")
+    checked = add_collector_package(
+        "nova checked", [f"http://localhost/checked-{number}.bin" for number in range(4)]
+    )
+    _store_links(pyload_core, checked, "online", "offline", "unknown")
 
     chips = _package_chips(user_client.get(COLLECTOR).get_data(as_text=True))
+    pyload_core.api.move_packages(1, [untouched, checked])
+    queued_chips = _package_chips(user_client.get(QUEUE).get_data(as_text=True))
 
     assert chips[mixed] == [("active", "1 downloading"), ("danger", "1 failed")]
     assert chips[done] == [("ok", "2 finished")]
-    assert chips[untouched] == []
+    assert chips[untouched] == [("idle", "3 unknown")]
+    assert chips[checked] == [
+        ("ok", "1 online"),
+        ("danger", "1 offline"),
+        ("idle", "2 unknown"),
+    ]
+    assert queued_chips[untouched] == []
+    assert queued_chips[checked] == [("danger", "1 offline")]
+
+
+def _links_in_order(pyload_core, package_id):
+    links = pyload_core.api.get_package_data(package_id).links
+    return [
+        (link.url.rsplit("/", 1)[1], link.order)
+        for link in sorted(links, key=lambda link: link.order)
+    ]
+
+
+def test_move_online_links_only_puts_them_into_a_queued_package_of_the_same_kind(
+    user_client, pyload_core, add_collector_package
+):
+    collected = add_collector_package(
+        "nova <half>", [f"http://localhost/{letter}.bin" for letter in "abcde"]
+    )
+    _store_links(pyload_core, collected, "offline", "online", "queued", "online")
+    pyload_core.api.set_package_data(collected, {"password": "secret"})
+
+    response = user_client.post(f"{COLLECTOR}/{collected}/move-online")
+
+    queued, still_collected = _packages_named(pyload_core, "nova <half>")
+    moved = pyload_core.api.get_package_data(queued.pid)
+    left = pyload_core.api.get_package_data(collected)
+    in_queue = _links_in_order(pyload_core, queued.pid)
+    pyload_core.files.delete_package(queued.pid)
+    assert in_queue == [("b.bin", 0), ("d.bin", 1)]
+    assert still_collected.pid == collected
+    assert _links_in_order(pyload_core, collected) == [
+        ("a.bin", 0),
+        ("c.bin", 1),
+        ("e.bin", 2),
+    ]
+    assert (moved.dest, moved.folder, moved.password) == (1, left.folder, "secret")
+    message = json.loads(response.headers["HX-Trigger"])["showToast"]["message"]
+    assert message == "Online links moved to the queue"
+
+
+@pytest.mark.parametrize(
+    "statuses, offered, queued, collected",
+    [
+        (("online", "offline", "queued"), True, 1, 1),
+        (("online", "online", "online"), False, 1, 0),
+        (("offline", "queued", "unknown"), False, 0, 1),
+    ],
+)
+def test_move_online_links_only_is_offered_where_it_leaves_links_behind(
+    user_client,
+    pyload_core,
+    add_collector_package,
+    monkeypatch,
+    statuses,
+    offered,
+    queued,
+    collected,
+):
+    package_id = add_collector_package("nova partly")
+    _store_links(pyload_core, package_id, *statuses)
+    add_package = Mock(wraps=pyload_core.files.add_package)
+    monkeypatch.setattr(pyload_core.files, "add_package", add_package)
+
+    html = user_client.get(COLLECTOR, query_string={"expanded": package_id}).get_data(
+        as_text=True
+    )
+    user_client.post(f"{COLLECTOR}/{package_id}/move-online")
+
+    in_queue = [
+        package.pid
+        for package in pyload_core.api.get_queue()
+        if package.name == "nova partly"
+    ]
+    in_collector = [
+        package.pid
+        for package in pyload_core.api.get_collector()
+        if package.name == "nova partly"
+    ]
+    for added in set(in_queue) - {package_id}:
+        pyload_core.files.delete_package(added)
+    assert (f'id="package-move-online-{package_id}"' in html) is offered
+    assert (len(in_queue), len(in_collector)) == (queued, collected)
+    assert add_package.call_count == offered
+
+
+def test_move_online_links_only_is_not_offered_in_the_queue(
+    user_client, pyload_core, add_collector_package
+):
+    package_id = add_collector_package("nova partly")
+    _store_links(pyload_core, package_id, "online", "offline")
+    pyload_core.api.move_packages(1, [package_id])
+
+    html = user_client.get(QUEUE, query_string={"expanded": package_id}).get_data(
+        as_text=True
+    )
+
+    assert f'id="package-details-{package_id}"' in html
+    assert "package-move-online" not in html
 
 
 @pytest.fixture
