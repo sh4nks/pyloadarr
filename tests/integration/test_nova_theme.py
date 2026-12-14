@@ -2052,6 +2052,17 @@ def test_state_without_a_package_says_so_and_keeps_the_filter(user_client, packa
     assert 'id="state-filter"' in html
 
 
+def test_empty_list_says_that_it_is_empty_whatever_state_is_asked_for(
+    user_client, pyload_core, monkeypatch
+):
+    monkeypatch.setattr(pyload_core.api, "get_queue", lambda: [])
+
+    html = user_client.get(QUEUE, query_string={"state": "failed"}).get_data(as_text=True)
+
+    assert "No packages to download" in html
+    assert "No package is in this state" not in html
+
+
 def test_page_reads_the_list_state_from_its_address(user_client, packages_by_state):
     failed = packages_by_state["failed"]
 

@@ -333,7 +333,7 @@
     </ol>
     {% elif search %}
     <p class="empty">{{ _('No package matches the search') }}</p>
-    {% elif state %}
+    {% elif state and package_count %}
     <p class="empty">{{ _('No package is in this state') }}</p>
     {% else %}
     <p class="empty">{{ _('No packages to download') if destination == 'queue' else _('No collected packages') }}</p>
