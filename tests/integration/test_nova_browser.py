@@ -974,10 +974,10 @@ def test_refresh_after_a_failed_action_asks_for_everything(signed_in_page, live_
     page.goto(f"{live_server}/collector")
     refresh_packages(page)
     assert "if-none-match" in refresh_packages(page).request.headers
-    page.route("**/restart", lambda route: route.abort())
+    page.route("**/recheck", lambda route: route.abort())
     page.click(f"#package-toggle-{package_id}")
     page.click(f"#package-more-{package_id}")
-    page.click(f"#package-restart-{package_id}")
+    page.click(f"#package-recheck-{package_id}")
     expect(toast(page, "Server not reachable")).to_be_visible()
 
     refresh = refresh_packages(page)

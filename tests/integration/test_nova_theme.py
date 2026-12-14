@@ -2558,23 +2558,65 @@ def test_edit_package_shows_the_folder_as_it_was_stored(user_client, pyload_core
     assert pyload_core.api.get_package_info(package_id).name == "nova renamed"
 
 
-def test_extract_is_hidden_without_the_addon(user_client, package_id):
-    html = user_client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
+def test_extract_is_hidden_without_the_addon(user_client, pyload_core, package_id):
+    pyload_core.api.move_packages(1, [package_id])
+
+    html = user_client.get(QUEUE, query_string={"toggle": package_id}).get_data(
         as_text=True
     )
 
     assert f'id="package-delete-{package_id}"' in html
     assert f'id="package-extract-{package_id}"' not in html
-    assert user_client.post(f"{COLLECTOR}/{package_id}/extract").status_code == 404
+    assert user_client.post(f"{QUEUE}/{package_id}/extract").status_code == 404
 
 
-def test_move_to_library_is_hidden_without_the_addon(user_client, package_id):
-    html = user_client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
+def test_move_to_library_is_hidden_without_the_addon(
+    user_client, pyload_core, package_id
+):
+    pyload_core.api.move_packages(1, [package_id])
+
+    html = user_client.get(QUEUE, query_string={"toggle": package_id}).get_data(
         as_text=True
     )
 
+    assert f'id="package-delete-{package_id}"' in html
     assert f'id="package-library-{package_id}"' not in html
-    assert user_client.post(f"{COLLECTOR}/{package_id}/library").status_code == 404
+    assert user_client.post(f"{QUEUE}/{package_id}/library").status_code == 404
+
+
+def test_link_grabber_offers_restart_only_for_a_link_that_went_wrong(
+    user_client, pyload_core, monkeypatch, add_collector_package
+):
+    for addon, method in [
+        ("ExtractArchive", "extract_package"),
+        ("MediaLibrary", "move_package"),
+    ]:
+        monkeypatch.setitem(pyload_core.addon_manager.rpc_methods, addon, {method: ""})
+    package_id = add_collector_package("nova collected")
+    queued, failed, aborted = _link_ids(pyload_core, package_id)
+    _store_links(pyload_core, package_id, "queued", "failed", "aborted")
+    shown = {"expanded": package_id}
+
+    def offered(html):
+        return re.findall(
+            r'id="((?:bulk|links|package|file)-(?:restart|extract|library)[-\d]*)"', html
+        )
+
+    collected = user_client.get(COLLECTOR, query_string=shown).get_data(as_text=True)
+    pyload_core.api.move_packages(1, [package_id])
+    downloads = user_client.get(QUEUE, query_string=shown).get_data(as_text=True)
+
+    assert offered(collected) == [f"file-restart-{failed}", f"file-restart-{aborted}"]
+    assert offered(downloads) == [
+        "bulk-restart",
+        f"package-restart-{package_id}",
+        f"package-extract-{package_id}",
+        f"package-library-{package_id}",
+        f"links-restart-{package_id}",
+        f"file-restart-{queued}",
+        f"file-restart-{failed}",
+        f"file-restart-{aborted}",
+    ]
 
 
 def test_move_to_library_calls_the_addon(user_client, pyload_core, monkeypatch, package_id):
@@ -2583,12 +2625,8 @@ def test_move_to_library_calls_the_addon(user_client, pyload_core, monkeypatch, 
     )
     calls = _record_calls(monkeypatch, pyload_core.api, "service_call")
 
-    html = user_client.get(COLLECTOR, query_string={"toggle": package_id}).get_data(
-        as_text=True
-    )
     response = user_client.post(f"{COLLECTOR}/{package_id}/library")
 
-    assert f'id="package-library-{package_id}"' in html
     assert calls == [("MediaLibrary.move_package", [package_id])]
     toast = json.loads(response.headers["HX-Trigger"])["showToast"]
     assert toast["message"] == "Move to the library started"
