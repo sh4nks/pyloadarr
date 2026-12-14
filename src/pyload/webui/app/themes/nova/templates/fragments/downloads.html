@@ -21,7 +21,7 @@
       <span>{{ download.percent }}%</span>
     </div>
     <dl class="download-facts">
-      <div><dt>{{ _('Package') }}</dt><dd><a href="{{ url_for('app.queue', expanded=download.package_id) }}#package-{{ download.package_id }}">{{ download.package_name }}</a></dd></div>
+      <div><dt>{{ _('Package') }}</dt><dd><a href="{{ url_for('app.collector' if download.package_id in collected else 'app.queue', expanded=download.package_id) }}#package-{{ download.package_id }}">{{ download.package_name }}</a></dd></div>
       <div><dt>{{ _('Hoster') }}</dt><dd>{{ download.plugin }}</dd></div>
       <div><dt>{{ _('Size') }}</dt><dd>{{ download.format_size }}</dd></div>
       {% if download.status == 5 %}

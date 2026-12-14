@@ -466,7 +466,7 @@ def test_logout_page(signed_in_client):
 
 
 def test_downloads_fragment_lists_active_downloads(
-    user_client, pyload_core, monkeypatch
+    user_client, pyload_core, monkeypatch, add_collector_package
 ):
     from pyload.core.datatypes.data import DownloadInfo
     from pyload.core.datatypes.enums import DownloadStatus
@@ -485,7 +485,7 @@ def test_downloads_fragment_lists_active_downloads(
         statusmsg="downloading",
         format_wait="00:00:00",
         wait_until=0,
-        package_id=1,
+        package_id=999999,
         package_name="My package",
         plugin="MegaCoNz",
         info="",
@@ -493,8 +493,17 @@ def test_downloads_fragment_lists_active_downloads(
     extracted = download.model_copy(
         update={"fid": 2, "status": DownloadStatus.PROCESSING}
     )
+    collected = add_collector_package("nova folder")
+    decrypted = download.model_copy(
+        update={
+            "fid": 3,
+            "status": DownloadStatus.DECRYPTING,
+            "package_id": collected,
+            "package_name": "nova folder",
+        }
+    )
     monkeypatch.setattr(
-        pyload_core.api, "status_downloads", lambda: [download, extracted]
+        pyload_core.api, "status_downloads", lambda: [download, extracted, decrypted]
     )
 
     html = user_client.get("/fragments/downloads").get_data(as_text=True)
@@ -505,7 +514,11 @@ def test_downloads_fragment_lists_active_downloads(
     assert "<span>75%</span>" in html
     assert "<dt>Progress</dt>" not in html
     assert "2.00 KiB/s" in html
-    assert '<a href="/queue?expanded=1#package-1">My package</a>' in html
+    assert '<a href="/queue?expanded=999999#package-999999">My package</a>' in html
+    assert (
+        f'<a href="/collector?expanded={collected}#package-{collected}">nova folder</a>'
+        in html
+    )
     assert 'hx-post="/fragments/downloads/1/stop"' in html
     assert "/fragments/downloads/2/stop" not in html
     assert 'class="empty"' not in html

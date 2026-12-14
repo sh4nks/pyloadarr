@@ -69,8 +69,15 @@ bp.after_request(send_fresh_csrf_token)
 
 
 def render_downloads() -> str:
+    downloads = api.status_downloads()
+    packages = (
+        api.pyload.files.get_package(download.package_id) for download in downloads
+    )
     return render_template(
-        "fragments/downloads.html", downloads=api.status_downloads()
+        "fragments/downloads.html",
+        downloads=downloads,
+        #: A folder link is decrypted in the Link Grabber, where its package stays
+        collected={package.id for package in packages if package and not package.queue},
     )
 
 
