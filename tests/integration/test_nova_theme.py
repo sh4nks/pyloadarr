@@ -248,8 +248,8 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
     assert response.status_code == 200
     assert html.lstrip().startswith('<section id="overview"')
     assert _tile_texts(html) == [
-        "Downloads 3 / 6 links 2.00 KiB / 5.00 KiB · 2 packages",
-        "Link Grabber 1 package 4 links · 2.00 KiB",
+        "Downloads 3 / 6 links 2.00 KiB / 5.00 KiB \u00b7 2 packages",
+        "Link Grabber 1 package 4 links \u00b7 2.00 KiB",
         "Free space 3.00 GiB Downloaded files",
     ]
     assert '<progress class="package-progress" max="6" value="3"' in html
@@ -413,7 +413,9 @@ def test_status_fragment(user_client):
     assert html.lstrip().startswith('<section id="status"')
     assert 'hx-swap="morph:outerHTML"' in html
     assert "<html" not in html
-    assert re.search(r"Queue: \d+ active · \d+ queued · \d+ total", _text(html))
+    assert re.search(
+        r"Queue: \d+ active \u00b7 \d+ queued \u00b7 \d+ total", _text(html)
+    )
 
 
 def test_downloads_fragment_shows_empty_state(user_client):
@@ -716,8 +718,8 @@ def test_status_shows_the_download_limits(user_client, pyload_core, stored_limit
     assert '<b title="Maximum parallel downloads">5</b>' in limited
     assert '<b title="Maximum connections for one download">2</b>' in limited
     assert '<b title="Maximum connections for one download">no limit</b>' in unlimited
-    assert "Limits: 5 downloads · 2 connections" in _text(limited)
-    assert "Limits: 5 downloads · no limit on connections" in _text(unlimited)
+    assert "Limits: 5 downloads \u00b7 2 connections" in _text(limited)
+    assert "Limits: 5 downloads \u00b7 no limit on connections" in _text(unlimited)
 
 
 def test_limits_dialog_opens_with_the_stored_values(

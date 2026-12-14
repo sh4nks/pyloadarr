@@ -303,11 +303,11 @@
                   title="{{ _('Do not download this link') }}"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='skip') }}">{{ _('Skip') }}</button>
                 {% endif %}
-                {# There a link goes wrong when its folder link cannot be decrypted, a restart tries that again #}
                 {% if link.status|int == 9 %}
                 <button type="button" id="file-resume-{{ link.fid }}" class="button button-small"
                   title="{{ _('Goes on where it was') }}"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='restart') }}">{{ _('Resume') }}</button>
+                {# In the Link Grabber a link goes wrong when its folder link cannot be decrypted, a restart tries that again #}
                 {% elif in_downloads or link.status|int in [6, 8] %}
                 <button type="button" id="file-restart-{{ link.fid }}" class="button button-small"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='restart') }}">{{ _('Restart') }}</button>

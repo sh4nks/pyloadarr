@@ -88,12 +88,14 @@ def change_stream(page):
     interval = fragments_blueprint.CHANGE_CHECK_SECONDS
     fragments_blueprint.CHANGE_CHECK_SECONDS = 0.05
     yield
-    page.goto("about:blank")
-    wait_until(
-        lambda: fragments_blueprint.free_change_streams._value
-        == fragments_blueprint.MAX_CHANGE_STREAMS
-    )
-    fragments_blueprint.CHANGE_CHECK_SECONDS = interval
+    try:
+        page.goto("about:blank")
+        wait_until(
+            lambda: fragments_blueprint.free_change_streams._value
+            == fragments_blueprint.MAX_CHANGE_STREAMS
+        )
+    finally:
+        fragments_blueprint.CHANGE_CHECK_SECONDS = interval
 
 
 @pytest.fixture(autouse=True)
