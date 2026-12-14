@@ -27,7 +27,7 @@ def parse_file_info(klass, url="", html=""):
 class BaseHoster(BasePlugin):
     __name__ = "BaseHoster"
     __type__ = "base"
-    __version__ = "0.41"
+    __version__ = "0.42"
     __status__ = "stable"
 
     __pattern__ = r"^unmatchable$"
@@ -258,7 +258,8 @@ class BaseHoster(BasePlugin):
         self.log_debug("Plugin status: " + self.__status__)
 
         if self.__status__ == "broken":
-            self.abort(self._("Plugin is temporarily unavailable"))
+            #: An aborted link is one that was stopped and waits to be resumed
+            self.fail(self._("Plugin is temporarily unavailable"))
 
         elif self.__status__ == "testing":
             self.log_warning(self._("Plugin may be unstable"))
