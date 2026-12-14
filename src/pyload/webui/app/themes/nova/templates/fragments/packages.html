@@ -195,7 +195,7 @@
               hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='move-online') }}">{{ _('Move online links only') }}</button>
             {% endif %}
             {% set link_statuses = links[package.pid]|map(attribute='status')|map('int')|list %}
-            {% if in_downloads and link_statuses|reject('in', [0, 1, 4, 6, 8, 9])|list %}
+            {% if in_downloads and link_statuses|reject('in', [0, 1, 4, 6, 8, 9, 13])|list %}
             <button type="button" id="package-stop-{{ package.pid }}" class="button button-small"
               title="{{ _('Its downloads stop and keep what they loaded, nothing else of it starts') }}"
               hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='stop') }}">{{ _('Stop') }}</button>
@@ -289,7 +289,7 @@
               <span class="link-meta">{{ download.format_size if download else link.format_size }} &middot; {{ link.plugin }}</span>
               <span class="link-actions">
                 {% if perms.MODIFY %}
-                {% if in_downloads and link.status|int not in [0, 1, 4, 6, 8, 9] %}
+                {% if in_downloads and link.status|int not in [0, 1, 4, 6, 8, 9, 13] %}
                 <button type="button" id="file-stop-{{ link.fid }}" class="button button-small"
                   title="{{ _('Stops and keeps what it loaded') }}"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='stop') }}">{{ _('Stop') }}</button>

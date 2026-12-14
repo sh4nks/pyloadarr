@@ -2938,8 +2938,8 @@
     },
     "/api/stop_files": {
       "post": {
-        "summary": "Stops files: a running download is aborted, a file that waits for its download is not started. They keep what they loaded, and `restart_files` lets them go on. Finished, skipped and failed files are left as they are.",
-        "description": "Stops files: a running download is aborted, a file that waits for its download is not started. They keep what they loaded, and `restart_files` lets them go on. Finished, skipped and failed files are left as they are.",
+        "summary": "Stops files: a running download is aborted, a file that waits for its download is not started. They keep what they loaded, and `restart_files` lets them go on. Finished, skipped and failed files are left as they are, and so is a file that is extracted or processed in another way.",
+        "description": "Stops files: a running download is aborted, a file that waits for its download is not started. They keep what they loaded, and `restart_files` lets them go on. Finished, skipped and failed files are left as they are, and so is a file that is extracted or processed in another way.",
         "tags": [
           "pyLoad REST"
         ],

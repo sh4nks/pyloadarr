@@ -63,37 +63,70 @@ def test_stopped_link_is_not_offered_as_a_job(pyload_core, add_link):
     assert file_id not in pyload_core.db.get_job(())
 
 
-def test_stop_ends_a_download_that_started_while_the_others_were_stopped(
-    pyload_core, add_link, monkeypatch
+@pytest.fixture
+def in_work(pyload_core, monkeypatch):
+    threads = []
+    monkeypatch.setattr(pyload_core.thread_manager, "threads", threads)
+    held = []
+    aborted = []
+
+    def hold(file_id):
+        pyfile = pyload_core.files.get_file(file_id)
+        thread = SimpleNamespace(active=pyfile)
+
+        def abort_download():
+            aborted.append(file_id)
+            pyfile.set_status("aborted")
+            threads.remove(thread)
+
+        pyfile.abort_download = abort_download
+        threads.append(thread)
+        held.append(pyfile)
+
+    yield hold, aborted
+    for pyfile in held:
+        pyfile.release()
+
+
+def test_stop_marks_the_links_that_wait_first_and_ends_one_that_started_all_the_same(
+    pyload_core, add_link, in_work, monkeypatch
 ):
-    file_id = add_link("s01e01.mkv")
-    pyfile = pyload_core.files.get_file(file_id)
-    thread = SimpleNamespace(active=False)
-    monkeypatch.setattr(pyload_core.thread_manager, "threads", [thread])
+    hold, aborted = in_work
+    downloading = add_link("s01e01.mkv", "downloading")
+    handed_out = add_link("s01e02.mkv")
+    hold(downloading)
     stop_downloads = pyload_core.api.stop_downloads
-    stopped = []
+    status_at_the_first_abort = []
 
-    def start_the_link_first(file_ids):
-        stopped.append(file_ids)
-        if len(stopped) == 1:
-            pyfile.set_status("downloading")
-            thread.active = pyfile
-        else:
-            stop_downloads(file_ids)
+    def start_the_job_that_was_handed_out(file_ids):
+        if not status_at_the_first_abort:
+            status_at_the_first_abort.append(link_of(pyload_core, handed_out)[1])
+            pyload_core.files.get_file(handed_out).set_status("downloading")
+            hold(handed_out)
+        stop_downloads(file_ids)
 
-    def abort_download():
-        pyfile.error = "ended by its worker"
-        pyfile.set_status("aborted")
-        thread.active = False
+    monkeypatch.setattr(
+        pyload_core.api, "stop_downloads", start_the_job_that_was_handed_out
+    )
 
-    monkeypatch.setattr(pyload_core.api, "stop_downloads", start_the_link_first)
-    pyfile.abort_download = abort_download
+    pyload_core.api.stop_files([downloading, handed_out])
 
-    pyload_core.api.stop_files([file_id])
-    pyfile.release()
+    assert status_at_the_first_abort == [9]
+    assert aborted == [downloading, handed_out]
 
-    assert stopped == [[file_id], [file_id]]
-    assert link_of(pyload_core, file_id) == ("s01e01.mkv", 9, "ended by its worker")
+
+def test_stop_does_not_wait_for_a_link_that_is_extracted(pyload_core, add_link, in_work):
+    hold, aborted = in_work
+    processing = add_link("s01e01.rar", "processing")
+    finished = add_link("s01e02.rar", "finished")
+    hold(processing)
+    hold(finished)
+
+    pyload_core.api.stop_files([processing, finished])
+
+    assert aborted == []
+    assert link_of(pyload_core, processing) == ("s01e01.rar", 13, "")
+    assert link_of(pyload_core, finished) == ("s01e02.rar", 0, "")
 
 
 def test_restart_failed_leaves_a_stopped_link_stopped(pyload_core, add_link):

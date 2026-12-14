@@ -1200,15 +1200,18 @@ class Api:
         """
         Stops files: a running download is aborted, a file that waits for its
         download is not started. They keep what they loaded, and `restart_files`
-        lets them go on. Finished, skipped and failed files are left as they are.
+        lets them go on. Finished, skipped and failed files are left as they are,
+        and so is a file that is extracted or processed in another way.
 
         :param file_ids: list of file ids
         """
-        in_work = [int(file_id) for file_id in file_ids]
+        #: The links that wait are marked first, so that none of them starts while
+        #: the running ones are stopped. One that was handed out as a job just
+        #: before is found in work by the next round
+        in_work = self.pyload.files.stop_files(file_ids)
         while in_work:
-            #: a link can be started as a job while the others are stopped
             self.stop_downloads(in_work)
-            in_work = self.pyload.files.stop_files(in_work)
+            in_work = self.pyload.files.stop_files(file_ids)
         self.pyload.files.save()
 
     @legacy("stopDownloads")

@@ -490,7 +490,12 @@ def test_downloads_fragment_lists_active_downloads(
         plugin="MegaCoNz",
         info="",
     )
-    monkeypatch.setattr(pyload_core.api, "status_downloads", lambda: [download])
+    extracted = download.model_copy(
+        update={"fid": 2, "status": DownloadStatus.PROCESSING}
+    )
+    monkeypatch.setattr(
+        pyload_core.api, "status_downloads", lambda: [download, extracted]
+    )
 
     html = user_client.get("/fragments/downloads").get_data(as_text=True)
 
@@ -502,6 +507,7 @@ def test_downloads_fragment_lists_active_downloads(
     assert "2.00 KiB/s" in html
     assert '<a href="/queue?expanded=1#package-1">My package</a>' in html
     assert 'hx-post="/fragments/downloads/1/stop"' in html
+    assert "/fragments/downloads/2/stop" not in html
     assert 'class="empty"' not in html
 
 
@@ -2664,7 +2670,7 @@ def test_list_without_a_link_to_stop_or_to_resume_offers_neither(
     user_client, pyload_core, add_collector_package
 ):
     package_id = add_collector_package("nova done")
-    _store_links(pyload_core, package_id, "finished", "failed", "skipped")
+    _store_links(pyload_core, package_id, "finished", "failed", "processing")
     pyload_core.api.move_packages(1, [package_id])
 
     html = user_client.get(QUEUE, query_string={"expanded": package_id}).get_data(

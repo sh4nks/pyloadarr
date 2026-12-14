@@ -8,7 +8,8 @@
     <header class="download-header">
       <h2 class="download-name">{{ download.name }}</h2>
       <span class="badge">{{ download.statusmsg }}</span>
-      {% if perms.MODIFY %}
+      {# What is extracted or processed in another way goes on to its end #}
+      {% if perms.MODIFY and download.status != 13 %}
       <button type="button" id="stop-download-{{ download.fid }}" class="button button-small"
         title="{{ _('Stops and keeps what it loaded') }}"
         hx-post="{{ url_for('fragments.stop_download', file_id=download.fid) }}">{{ _('Stop') }}</button>
