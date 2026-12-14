@@ -268,8 +268,17 @@ class DatabaseThread(Thread):
             "UPDATE SQLITE_SEQUENCE SET seq=? WHERE name=?", (pid, "packages")
         )
 
+        #: A collected link was never started: it keeps its state, and one that was
+        #: in work, a folder link being decrypted, is queued again
+        collected = "package IN (SELECT id FROM packages WHERE queue=0)"
+        self.c.execute(
+            f"UPDATE links SET status=3 WHERE status IN (5, 7, 10, 11, 12, 13) AND {collected}"
+        )
+
         # set unfinished links as aborted
-        self.c.execute("UPDATE links SET status=9 WHERE status NOT IN (0, 1, 4, 6, 8, 9)")
+        self.c.execute(
+            f"UPDATE links SET status=9 WHERE status NOT IN (0, 1, 4, 6, 8, 9) AND NOT {collected}"
+        )
 
         self.c.execute("VACUUM")
 
