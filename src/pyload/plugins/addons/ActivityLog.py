@@ -35,19 +35,26 @@ class ActivityLog(BaseAddon):
         for event in self.EVENTS:
             self.m.remove_event(event, getattr(self, event))
 
-    def record(self, kind, pypack, detail="", count=1):
+    def record(self, kind, pypack, detail="", count=1, repeats=False):
+        """
+        :param repeats: the same thing is reported again when it is tried again, a
+            detail that the entry has counted already is not counted once more
+        """
         with self.lock:
             entries = self.db.retrieve("entries", [])
+            entry = {"kind": kind, "name": pypack.name, "count": 0, "details": []}
             #: The failed links of one package are one entry, as are its moved files
-            latest = [(entry["kind"], entry["name"]) for entry in entries[:1]]
+            latest = [(old["kind"], old["name"]) for old in entries[:1]]
             if latest == [(kind, pypack.name)]:
-                count += entries.pop(0)["count"]
-            entry = {
+                entry |= entries.pop(0)
+            if repeats and detail in entry["details"]:
+                count = 0
+            elif repeats:
+                entry["details"] = [*entry["details"], detail]
+            entry |= {
                 "time": int(time.time()),
-                "kind": kind,
-                "name": pypack.name,
                 "detail": detail,
-                "count": count,
+                "count": entry["count"] + count,
             }
             self.db.store("entries", [entry, *entries][: self.config.get("entries")])
 
@@ -56,7 +63,9 @@ class ActivityLog(BaseAddon):
 
     def download_failed(self, pyfile):
         reason = pyfile.error or pyfile.get_status_name()
-        self.record("failed", pyfile.package(), f"{pyfile.name}: {reason}")
+        self.record(
+            "failed", pyfile.package(), f"{pyfile.name}: {reason}", repeats=True
+        )
 
     def package_extracted(self, pypack):
         self.record("extracted", pypack)
@@ -69,7 +78,7 @@ class ActivityLog(BaseAddon):
         self.record("moved", pypack, folder, len(paths))
 
     def media_library_not_moved(self, pypack, reason):
-        self.record("not_moved", pypack, reason)
+        self.record("not_moved", pypack, reason, repeats=True)
 
     @expose
     def recent(self):

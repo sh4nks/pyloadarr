@@ -351,12 +351,12 @@ def test_dashboard_lists_the_recent_activity(user_client, activity_log):
         )
 
     activity_log.package_finished(report)
-    activity_log.download_failed(offline(station, "zorblax.e01.mkv"))
-    activity_log.download_failed(offline(station, "zorblax.e02.mkv"))
+    for episode in ("e01", "e02", "e01"):
+        activity_log.download_failed(offline(station, f"zorblax.{episode}.mkv"))
     activity_log.download_failed(offline(report, "quux.pdf"))
     activity_log.media_library_moved(station, [season / "e03.mkv", season / "e03.srt"])
-    for _ in range(2):
-        activity_log.media_library_not_moved(report, "Folder not found: /library")
+    for file in ("quux.pdf", "quux.epub", "quux.pdf"):
+        activity_log.media_library_not_moved(report, f"Already exists: /library/{file}")
     activity_log.package_extracted(report)
     activity_log.package_extract_failed(station)
 
@@ -368,10 +368,10 @@ def test_dashboard_lists_the_recent_activity(user_client, activity_log):
     assert _activity_texts(html) == [
         f"{noon} Extraction failed Zorblax Station S01",
         f"{noon} Extracted Quux Report",
-        f"{noon} Not moved to library Quux Report Folder not found: /library",
+        f"{noon} Not moved to library Quux Report 2 files Already exists: /library/quux.pdf",
         f"{noon} Moved to library Zorblax Station S01 2 files {season}",
         f"{noon} Failed Quux Report quux.pdf: offline",
-        f"{noon} Failed Zorblax Station S01 2 links zorblax.e02.mkv: offline",
+        f"{noon} Failed Zorblax Station S01 2 links zorblax.e01.mkv: offline",
         f"{noon} Finished Quux Report",
     ]
     assert re.findall(r'class="badge badge-(\w+)"', html.split('id="activity"')[1]) == [
