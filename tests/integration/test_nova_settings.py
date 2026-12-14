@@ -281,17 +281,42 @@ def test_archive_passwords_are_empty_until_a_file_exists(user_client, password_f
     assert 'class="notice notice-error"' not in html
 
 
-def test_archive_password_file_that_cannot_be_used_says_why(user_client, password_file):
+def test_archive_password_file_that_cannot_be_used_says_why_and_keeps_what_was_typed(
+    user_client, password_file
+):
     password_file.mkdir()
 
     shown = user_client.get("/fragments/settings/plugin/ExtractArchive")
-    saved = user_client.post(ARCHIVE_PASSWORDS, data={"passwords": "zorblax"})
+    saved = user_client.post(ARCHIVE_PASSWORDS, data={"passwords": "zorblax\r\nquux"})
 
+    listed = []
     for response in (shown, saved):
         html = response.get_data(as_text=True)
         assert re.search(r'<p class="notice notice-error" role="alert">[^<]*passwords.txt', html)
-        assert _listed_passwords(html) is None
+        listed.append(_listed_passwords(html))
+    assert listed == [None, "zorblax\nquux\n"]
     assert "HX-Trigger" not in saved.headers
+
+
+def test_user_who_is_no_admin_edits_only_the_password_file_the_addon_starts_with(
+    settings_only_client, pyload_core, password_file
+):
+    section = "/fragments/settings/plugin/ExtractArchive"
+    password_file.write_text("zorblax\n")
+
+    shown = settings_only_client.get(section)
+    saved = settings_only_client.post(ARCHIVE_PASSWORDS, data={"passwords": "quux"})
+    pyload_core.config.set_plugin("ExtractArchive", "passwordfile", "passwords.txt")
+    started_with = settings_only_client.get(section)
+
+    for response in (shown, saved):
+        html = response.get_data(as_text=True)
+        assert "zorblax" not in html
+        assert 'class="notice notice-error"' in html
+        assert _listed_passwords(html) is None
+    assert password_file.read_text() == "zorblax\n"
+    assert "HX-Trigger" not in saved.headers
+    assert _listed_passwords(started_with.get_data(as_text=True)) == ""
 
 
 def test_archive_passwords_need_the_settings_permission(list_only_client, password_file):

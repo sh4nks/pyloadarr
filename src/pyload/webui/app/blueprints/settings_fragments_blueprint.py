@@ -88,22 +88,34 @@ def show_config_section(category: str, section: str) -> ResponseReturnValue:
     return body
 
 
-def archive_password_file() -> str:
+def archive_password_file() -> str | None:
+    """
+    The password file of ExtractArchive. The setting takes any path, and this form
+    shows and overwrites the file it names: for another file than the one the addon
+    starts with, that is left to an admin.
+    """
     #: ExtractArchive opens it from the folder pyLoad works in, too
-    return os.path.abspath(
+    path = os.path.realpath(
         api.get_config_value("ExtractArchive", "passwordfile", "plugin")
     )
+    if path != os.path.realpath("passwords.txt") and not current_user.is_admin:
+        return None
+    return path
 
 
 def render_archive_passwords(error: str | None = None) -> str:
     passwords = None
-    try:
-        with open(archive_password_file(), encoding="utf-8-sig") as file:
-            passwords = file.read()
-    except FileNotFoundError:
-        passwords = ""
-    except (OSError, UnicodeDecodeError) as exc:
-        error = str(exc)
+    path = archive_password_file()
+    if path is None:
+        error = _("Only an admin can edit a password file other than passwords.txt.")
+    else:
+        try:
+            with open(path, encoding="utf-8-sig") as file:
+                passwords = file.read()
+        except FileNotFoundError:
+            passwords = ""
+        except (OSError, UnicodeDecodeError) as exc:
+            error = str(exc)
 
     return render_template(
         "fragments/archive_passwords.html", passwords=passwords, error=error
@@ -113,14 +125,23 @@ def render_archive_passwords(error: str | None = None) -> str:
 @bp.route("/settings/archive-passwords", methods=["POST"], endpoint="archive_passwords")
 @fragment("SETTINGS")
 def save_archive_passwords() -> ResponseReturnValue:
+    path = archive_password_file()
+    if path is None:
+        return render_archive_passwords()
+
     lines = flask.request.form.get("passwords", "").splitlines()
-    passwords = dict.fromkeys(line for line in lines if line)
+    passwords = "".join(
+        f"{password}\n" for password in dict.fromkeys(line for line in lines if line)
+    )
     try:
         #: Written the way ExtractArchive writes it when a password has worked
-        with open(archive_password_file(), "w", encoding="utf-8-sig") as file:
-            file.writelines(f"{password}\n" for password in passwords)
+        with open(path, "w", encoding="utf-8-sig") as file:
+            file.write(passwords)
     except OSError as exc:
-        return render_archive_passwords(str(exc))
+        #: What was typed stays in the field
+        return render_template(
+            "fragments/archive_passwords.html", passwords=passwords, error=str(exc)
+        )
 
     return with_events(
         render_archive_passwords(), showToast=toast(_("Passwords saved"))
