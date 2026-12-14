@@ -4,9 +4,9 @@ import re
 from ..base.addon import BaseAddon, expose
 
 
-def decode_link(text):
+def decode_links(text):
     """
-    Returns the link a text stands for that is base64 encoded once or twice, and the
+    Returns the links a text stands for that is base64 encoded once or twice, and the
     text itself when it stands for anything else.
     """
     decoded = text
@@ -19,16 +19,17 @@ def decode_link(text):
         except ValueError:
             break
         #: The schemes the API's `parse_urls` looks for in a text
-        if re.fullmatch(r"(?:(?:https?|ftps?|sftp|xdccs?)://|magnet:\?)\S+", decoded, re.I):
-            return decoded
+        link = r"(?:(?:https?|ftps?|sftp|xdccs?)://|magnet:\?)\S+"
+        if re.fullmatch(rf"{link}(?:\s+{link})*", decoded, re.I):
+            return decoded.split()
 
-    return text
+    return [text]
 
 
 class Base64Links(BaseAddon):
     __name__ = "Base64Links"
     __type__ = "addon"
-    __version__ = "0.01"
+    __version__ = "0.02"
     __status__ = "testing"
 
     __config__ = [("enabled", "bool", "Activated", True)]
@@ -45,11 +46,11 @@ class Base64Links(BaseAddon):
         self.m.remove_event("links_added", self.links_added)
 
     def links_added(self, links, pid):
-        links[:] = map(decode_link, links)
+        links[:] = [decoded for link in links for decoded in decode_links(link)]
 
     @expose
-    def decode(self, link):
+    def decode(self, text):
         """
-        Returns the link a base64 encoded text stands for.
+        Returns the links a base64 encoded text stands for, one in each line.
         """
-        return decode_link(link)
+        return "\n".join(decode_links(text))
