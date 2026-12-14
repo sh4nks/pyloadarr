@@ -1,6 +1,6 @@
 from ..datatypes.pyfile import PyFile
 from ..datatypes.pypackage import PyPackage
-from ..utils import format, purge
+from ..utils import format
 from ..utils.struct.style import style
 from ..utils.web import parse
 
@@ -396,12 +396,9 @@ class FileDatabaseMethods:
     def _restart_links(self, query, params):
         with self.conn:
             self.c.execute(query, params)
-            updates = [
-                (purge.name(url, sep=""), str(id))
-                for id, url in self.c.fetchall()
-            ]
+            updates = [(str(id),) for id, url in self.c.fetchall()]
             self.c.executemany(
-                'UPDATE links SET status=3,error="",name=? WHERE id=?',
+                'UPDATE links SET status=3,error="" WHERE id=?',
                 updates,
             )
 

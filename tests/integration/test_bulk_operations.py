@@ -612,8 +612,8 @@ class TestNewPluralBulkEndpoints:
         )
         assert restarted_files_data.status_code == 200
         assert [file["name"] for file in restarted_files_data.json] == [
-            "httpslocalhostfile_a.zip",
-            "httpslocalhostfile_b.zip",
+            "file_a.zip",
+            "file_b.zip",
         ]
 
         # Restart packages using restart_packages
@@ -631,8 +631,8 @@ class TestNewPluralBulkEndpoints:
         )
         assert restarted_data.status_code == 200
         assert [file["name"] for file in restarted_data.json] == [
-            "httpslocalhostfile_a.zip",
-            "httpslocalhostfile_b.zip",
+            "file_a.zip",
+            "file_b.zip",
         ]
 
         # Clean up

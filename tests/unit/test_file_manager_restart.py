@@ -48,7 +48,7 @@ def test_restart_packages_reuses_package_data_and_groups_events():
     manager.restart_packages([1, 2])
 
     assert cached_file.status == 3
-    assert cached_file.name == cached_file.url
+    assert cached_file.name == "old-name"
     assert cached_file.error == ""
     assert 10 not in manager.cache
     assert manager.package_cache[1].set_finished is False
@@ -82,7 +82,7 @@ def test_restart_files_resets_file_without_per_file_database_sync():
     manager.restart_files([10])
 
     assert pyfile.status == 3
-    assert pyfile.name == pyfile.url
+    assert pyfile.name == "old-name"
     assert pyfile.error == ""
     assert 10 not in manager.cache
     manager.pyload.db.restart_files.assert_called_once_with([10])

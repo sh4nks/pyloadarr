@@ -579,7 +579,6 @@ class FileManager:
                 pyfile = self.cache.get(fid)
                 if pyfile:
                     pyfile.status = 3
-                    pyfile.name = pyfile.url
                     pyfile.error = ""
                     pyfile.abort_download(sync=False)
                 events.append(UpdateEvent("file", fid, destination))
@@ -616,7 +615,6 @@ class FileManager:
             if pyfile:
                 package = pyfile.package()
                 pyfile.status = 3
-                pyfile.name = pyfile.url
                 pyfile.error = ""
                 pyfile.abort_download(sync=False)
                 if package:
