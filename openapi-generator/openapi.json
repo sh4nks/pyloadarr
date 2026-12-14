@@ -2936,6 +2936,41 @@
         }
       }
     },
+    "/api/stop_files": {
+      "post": {
+        "summary": "Stops files: a running download is aborted, a file that waits for its download is not started. They keep what they loaded, and `restart_files` lets them go on. Finished, skipped and failed files are left as they are.",
+        "description": "Stops files: a running download is aborted, a file that waits for its download is not started. They keep what they loaded, and `restart_files` lets them go on. Finished, skipped and failed files are left as they are.",
+        "tags": [
+          "pyLoad REST"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "description": "list of file ids"
+                  }
+                },
+                "required": [
+                  "file_ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "No response"
+          }
+        }
+      }
+    },
     "/api/stop_queue": {
       "post": {
         "summary": "Pauses the server and stops the running downloads. They are queued again and keep what they loaded, so they continue once the server is unpaused.",

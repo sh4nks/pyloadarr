@@ -97,7 +97,7 @@ How it sorts a package:
 -   **Names** are read from the package name first and the video files second. Nothing is
     looked up online.
 -   **Not moved:** archives, packages without a video file, files that already exist in
-    the library, the files of links that are still downloading, and what an aborted
+    the library, the files of links that are still downloading, and what a stopped
     download left behind (`.chunk0`, `.crypted` and the like).
 -   **Archives:** a package with an archive among its links is moved as a whole. With the
     `ExtractArchive` addon on, files are moved after the extraction, and not at all when

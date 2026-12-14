@@ -1194,6 +1194,23 @@ class Api:
 
         self.pyload.files.requeue_aborted(stopped)
 
+    @permission(Perms.MODIFY)
+    @post
+    def stop_files(self, file_ids: list[int]) -> None:
+        """
+        Stops files: a running download is aborted, a file that waits for its
+        download is not started. They keep what they loaded, and `restart_files`
+        lets them go on. Finished, skipped and failed files are left as they are.
+
+        :param file_ids: list of file ids
+        """
+        in_work = [int(file_id) for file_id in file_ids]
+        while in_work:
+            #: a link can be started as a job while the others are stopped
+            self.stop_downloads(in_work)
+            in_work = self.pyload.files.stop_files(in_work)
+        self.pyload.files.save()
+
     @legacy("stopDownloads")
     @permission(Perms.MODIFY)
     @post

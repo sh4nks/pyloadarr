@@ -46,7 +46,7 @@ class FileManager:
             self._("temp. offline"),
             self._("starting"),
             self._("failed"),
-            self._("aborted"),
+            self._("stopped"),
             self._("decrypting"),
             self._("custom"),
             self._("downloading"),
@@ -899,6 +899,28 @@ class FileManager:
                 pyfile.package().set_finished = False
                 pyfile.set_status("queued")
                 pyfile.release()
+
+    @lock
+    @change
+    def stop_files(self, fids: list[int]) -> list[int]:
+        """
+        mark unfinished links as aborted: they are not started and keep what they
+        loaded. Offline, skipped and failed links stay what they are. A link that
+        is in work is left out, the caller has to stop it: its worker may need
+        this lock to end. Returns the ids of the links in work.
+        """
+        in_work = []
+        for fid in fids:
+            pyfile = self.get_file(int(fid))
+            if not pyfile:
+                continue
+            if pyfile.id in self.pyload.thread_manager.processing_ids():
+                in_work.append(pyfile.id)
+            elif pyfile.status not in (0, 1, 4, 6, 8, 9):
+                pyfile.set_status("aborted")
+                pyfile.release()
+
+        return in_work
 
     @lock
     @change

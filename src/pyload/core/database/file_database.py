@@ -572,7 +572,8 @@ class FileDatabaseMethods:
 
     @style.queue
     def restart_failed(self):
-        self.c.execute("UPDATE links SET status=3,error='' WHERE status IN (6, 8, 9)")
+        #: An aborted link was stopped and waits to be resumed, it did not fail
+        self.c.execute("UPDATE links SET status=3,error='' WHERE status IN (6, 8)")
 
     @style.queue
     def find_duplicates(self, id, folder, filename):

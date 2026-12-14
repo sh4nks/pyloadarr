@@ -22,9 +22,9 @@ def link(pyload_core):
         (
             "aborted",
             ("Zorblax.Station.S01E01.mkv", 1234, 2, URL),
-            ("Zorblax.Station.S01E01.mkv", 1234, "aborted"),
+            ("Zorblax.Station.S01E01.mkv", 1234, "stopped"),
         ),
-        ("aborted", (URL, 0, 1, URL), (NAME_FROM_URL, 0, "aborted")),
+        ("aborted", (URL, 0, 1, URL), (NAME_FROM_URL, 0, "stopped")),
         (
             "finished",
             ("Zorblax.Station.S01E01.mkv", 1234, 2, URL),
