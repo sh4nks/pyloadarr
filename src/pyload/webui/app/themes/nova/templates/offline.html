@@ -31,14 +31,19 @@
   <script>
     const RETRY_MS = 5000;
 
-    setInterval(async () => {
+    async function reloadOnceTheServerAnswers() {
       try {
         await fetch(location.href, { method: "HEAD", cache: "no-store" });
       } catch {
         return;
       }
       location.reload();
-    }, RETRY_MS);
+    }
+
+    // Opened by its own address, this page is what the server answers with.
+    if (location.pathname !== {{ url_for('app.offline')|tojson }}) {
+      setInterval(reloadOnceTheServerAnswers, RETRY_MS);
+    }
   </script>
 </body>
 

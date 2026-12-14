@@ -854,6 +854,20 @@ def test_unreachable_server_gets_a_page_that_reloads_once_it_answers(browser, li
     context.close()
 
 
+def test_offline_page_opened_by_its_address_does_not_ask_whether_the_server_answers(
+    page, live_server
+):
+    page.clock.install()
+    page.goto(f"{live_server}/offline")
+    requests = []
+    page.on("request", lambda request: requests.append(request))
+
+    page.clock.run_for(OFFLINE_RETRY_MS)
+    page.evaluate("0")
+
+    assert requests == []
+
+
 STATUS_FRAGMENT = "/fragments/status"
 IDLE_POLL_MS = 10000
 POLL_DELAY_MARGIN_MS = 500
