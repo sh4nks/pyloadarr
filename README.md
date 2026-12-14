@@ -58,7 +58,9 @@ optional settings below as comments.
 
 -   **Volumes:** `/config` holds user data and configuration, `/downloads` the downloads.
 -   **User:** the container runs as user id 1000; add `--user <UID>:<GID>` to change that.
-    The mounted folders have to be writable for that user.
+    The mounted folders have to be writable for that user. It has none of the groups your
+    user has on the host: if a folder is writable for a group only, add that group with
+    `--group-add <GID>` (`group_add` in Compose).
 -   **Health check:** the image requests `http://127.0.0.1:8000/robots.txt` inside the
     container. If you change the port, turn on HTTPS or set a path prefix, the container
     is reported as unhealthy; create it with `--no-healthcheck` in that case.
@@ -103,13 +105,15 @@ How it sorts a package:
     up in a trash folder that nothing empties.
 
 When a move fails, for example because pyLoadarr may not write to the library, the error
-is in the log and the files stay in the download folder. Once the cause is fixed, open the
-package in the queue and press "Move to library". The addon also logs an error when it is
-switched on, or a library folder is changed, and it cannot write to that folder.
+is in the log and under "Recent activity" on the dashboard, and the files stay in the
+download folder. Once the cause is fixed, open the package in the queue and choose "Move
+to library" under "More". The addon also logs an error when it is switched on, or a
+library folder is changed, and it cannot write to that folder.
 
 The addon needs "Create folder for each package" (Settings, General), which is the default.
 In Docker, mount the library as well, writable for the container's user, for example
-`-v <LIBRARYDIR>:/library`, and enter `/library` in the addon settings. A move between the
+`-v <LIBRARYDIR>:/library`, and enter `/library` in the addon settings. If the library
+belongs to a group of its own, see **User** under [Docker](#docker). A move between the
 two mounts is a copy followed by a delete.
 
 ## API

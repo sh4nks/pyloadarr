@@ -28,6 +28,12 @@ services:
     # Run as another user than user id 1000:
     # user: "1001:1001"
 
+    # The user in the container has none of the groups your user has on the host. If
+    # the media library belongs to a group of its own, here one with the group id 981,
+    # add it so that pyLoadarr may write there. Look the id up with: getent group <name>
+    # group_add:
+    #   - "981"
+
     # Flask settings of the web interface, for example behind a reverse proxy that
     # terminates HTTPS:
     # environment:

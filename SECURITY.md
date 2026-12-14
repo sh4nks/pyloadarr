@@ -5,21 +5,20 @@ depends on which code is affected.
 
 ## Supported Versions
 
-Only the newest state of the `develop` branch receives security fixes.
+Only the newest state of the `pyloadarr` branch receives security fixes.
 
 ## Reporting a Vulnerability
 
-Please do not open a public issue for a vulnerability.
-
--   **Web interface, packaging and Docker image** (everything this fork changed): use
-    **Report a vulnerability** on the **Security** tab of this repository. The report stays
-    private until a fix is published.
+-   **Web interface, packaging and Docker image** (everything this fork changed): open an
+    [issue](https://github.com/sh4nks/pyloadarr/issues) in this repository. The fork has no
+    private channel for reports, so an issue is public from the start.
 -   **Plugins and core** (`src/pyload/plugins`, `src/pyload/core`): these come from pyLoad,
-    so the vulnerability most likely exists there too. Report it to the pyLoad team as their
+    so the vulnerability most likely exists there too. Do not open a public issue for it.
+    Report it to the pyLoad team as their
     [security policy](https://github.com/pyload/pyload/blob/main/SECURITY.md) describes,
-    and mention it here as well if pyLoadarr needs the fix before the next merge.
+    and mention here that pyLoadarr needs the fix once it is published.
 
-If you are not sure which of the two applies, report it here.
+If you are not sure which of the two applies, report it to pyLoad.
 
 ## User Permissions & Scope
 

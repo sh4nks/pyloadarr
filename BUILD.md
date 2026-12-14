@@ -64,6 +64,39 @@ Use the image as described in the [README](README.md#docker), with `pyloadarr` i
 
 `<REPODIR>` is the location of the checkout on the host machine.
 
+## Release
+
+A release is a git tag named `v<version>`. Pushing it makes the `Docker Image` workflow
+publish the image as `ghcr.io/sh4nks/pyloadarr:<version>`.
+
+1.  Set the new version. This updates `pyproject.toml` and `uv.lock`, which have to match
+    because the image is built with `uv sync --locked`.
+
+        uv version --bump minor
+
+    `uv version <version>` sets an exact one, for example `uv version 1.1.0`.
+
+2.  Commit both files and push the branch.
+
+3.  Tag that commit and push the tag, and only that tag:
+
+        git tag -a v1.1.0 -m "release pyLoadarr v1.1.0"
+        git push origin v1.1.0
+
+    `git push --tags` would also push the tags of upstream pyLoad, which a checkout with
+    the `upstream` remote holds.
+
+The image tag comes from the git tag, not from `pyproject.toml`, so keep the two equal. The
+git tag has to be a [PEP 440](https://peps.python.org/pep-0440/) version with a leading
+`v`. A final version such as `v1.1.0` also moves the image tag `latest`; a pre-release such
+as `v1.2.0b1` does not.
+
+Without a tag, every push to `pyloadarr`, `develop` or `main` publishes the image under the
+name of that branch.
+
+A package on the GitHub Container Registry is private when it is first published. To let
+anyone pull the image, change its visibility in the package settings on GitHub.
+
 ## API Specification
 
 The specification is parsed from the REST API implementation. A copy is kept in
