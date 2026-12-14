@@ -11,8 +11,46 @@ function isCaptchaWaiting() {
 
 const pageTitle = document.title;
 
-function markTabTitle(isWaiting) {
+const tabIcon = document.querySelector('link[rel="icon"]');
+const plainTabIcon = tabIcon.href;
+const TAB_ICON_SIZE = 32;
+
+let badgedTabIcon = null;
+let isTabMarked = false;
+
+function drawBadgedTabIcon() {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.addEventListener("load", () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = TAB_ICON_SIZE;
+      canvas.height = TAB_ICON_SIZE;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0, TAB_ICON_SIZE, TAB_ICON_SIZE);
+      context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--danger");
+      context.beginPath();
+      context.arc(TAB_ICON_SIZE * 0.72, TAB_ICON_SIZE * 0.28, TAB_ICON_SIZE * 0.28, 0, 2 * Math.PI);
+      context.fill();
+      resolve(canvas.toDataURL("image/png"));
+    });
+    image.src = document.querySelector('link[rel="apple-touch-icon"]').href;
+  });
+}
+
+function markTab(isWaiting) {
+  isTabMarked = isWaiting;
   document.title = isWaiting ? `(!) ${pageTitle}` : pageTitle;
+  if (!isWaiting) {
+    tabIcon.href = plainTabIcon;
+    return;
+  }
+
+  badgedTabIcon ??= drawBadgedTabIcon();
+  badgedTabIcon.then((badged) => {
+    if (isTabMarked) {
+      tabIcon.href = badged;
+    }
+  });
 }
 
 const NOTIFY_SETTING = "pyload.notifyAboutCaptchas";
@@ -76,7 +114,7 @@ function withdrawNotification() {
 }
 
 let wasCaptchaWaiting = Boolean(isCaptchaWaiting());
-markTabTitle(wasCaptchaWaiting);
+markTab(wasCaptchaWaiting);
 keepWatchingInBackground();
 
 document.body.addEventListener("htmx:afterSettle", () => {
@@ -93,7 +131,7 @@ document.body.addEventListener("htmx:afterSettle", () => {
     withdrawNotification();
   }
   wasCaptchaWaiting = Boolean(indicator);
-  markTabTitle(wasCaptchaWaiting);
+  markTab(wasCaptchaWaiting);
 });
 
 function submitResult(form, result) {

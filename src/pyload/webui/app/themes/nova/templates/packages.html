@@ -1,22 +1,20 @@
 {% extends theme('base.html') %}
 
-{% block title %}{{ _('Queue') if target else _('Packages') }} - {{ super() }}{% endblock %}
+{% block title %}{{ _('Queue') if destination == 'queue' else _('Packages') }} - {{ super() }}{% endblock %}
 
 {% block content %}
-{% set destination = 'queue' if target else 'collector' %}
-
 <div class="page-header">
-  <h1>{{ _('Queue') if target else _('Packages') }}</h1>
+  <h1>{{ _('Queue') if destination == 'queue' else _('Packages') }}</h1>
   <input type="search" id="package-search" class="page-search" name="search" form="packages" autocomplete="off"
+    value="{{ search }}"
     placeholder="{{ _('Search by name or folder') }}" aria-label="{{ _('Search by name or folder') }}"
+    title="{{ _('Shortcut: /') }}" aria-keyshortcuts="/"
     hx-get="{{ url_for('fragments.packages', destination=destination) }}"
     hx-trigger="input changed delay:250ms, search"
     hx-include="#packages" hx-target="#packages" hx-swap="morph:outerHTML" hx-sync="#packages:replace">
 </div>
 
-{% with packages = content, package_count = content|length, search = '', links = {}, selected = [], expanded_out_of_sight = [] %}
 {% include theme('fragments/packages.html') %}
-{% endwith %}
 
 {% if perms.MODIFY %}
 <dialog id="edit-package" class="dialog" aria-labelledby="edit-package-title"></dialog>

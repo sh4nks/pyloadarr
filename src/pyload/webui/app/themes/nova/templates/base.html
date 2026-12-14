@@ -18,7 +18,7 @@
   {% block head %}{% endblock %}
 </head>
 
-<body hx-ext="morph">
+<body hx-ext="morph" data-service-worker-url="{{ url_for('app.service_worker') }}"{% if user.is_authenticated and perms.LIST %} data-events-url="{{ url_for('fragments.events') }}"{% endif %}>
   <a class="skip-link" href="#main">{{ _('Skip to content') }}</a>
 
   {% macro nav_link(endpoint, label) -%}
@@ -48,7 +48,8 @@
 
     <nav class="user-nav" aria-label="{{ _('Account') }}">
       {% if perms.ADD %}
-      <button type="button" class="button button-small button-primary" data-open-dialog="add-package">{{ _('Add Package') }}</button>
+      <button type="button" class="button button-small button-primary" data-open-dialog="add-package"
+        title="{{ _('Shortcut: A') }}" aria-keyshortcuts="a">{{ _('Add Package') }}</button>
       {% endif %}
       {{ nav_link('app.account', user.name) }}
       {{ nav_link('app.info', _('Info')) }}

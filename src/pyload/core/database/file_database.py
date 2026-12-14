@@ -522,6 +522,41 @@ class FileDatabaseMethods:
         return [r[0] for r in self.c]
 
     @style.queue
+    def get_unsized_links(self):
+        """
+        return (package id, link id) of the links that are not finished or
+        processed and have no size yet.
+        """
+        self.c.execute(
+            "SELECT package, id FROM links WHERE size=0 AND status NOT IN (0, 4, 13)"
+        )
+        return self.c.fetchall()
+
+    @style.queue
+    def get_link_status_counts(self):
+        """
+        return (package id, status, number of links) for every status the links
+        of a package have.
+        """
+        self.c.execute(
+            "SELECT package, status, COUNT(*) FROM links GROUP BY package, status"
+        )
+        return self.c.fetchall()
+
+    @style.queue
+    def get_packages_of_links(self, urls):
+        """
+        return (url, package name, queue) for every link with one of these urls.
+        """
+        self.c.execute(
+            "SELECT l.url, p.name, p.queue FROM links AS l "
+            "INNER JOIN packages AS p ON l.package=p.id "
+            f"WHERE l.url IN ({self._placeholders(urls)})",
+            urls,
+        )
+        return self.c.fetchall()
+
+    @style.queue
     def delete_finished(self):
         with self.conn:  # ensure atomic operation
             self.c.execute("DELETE FROM links WHERE status IN (0,4)")

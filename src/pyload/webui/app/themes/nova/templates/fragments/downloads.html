@@ -1,6 +1,6 @@
 <section id="downloads" class="downloads"
   hx-get="{{ url_for('fragments.downloads') }}"
-  hx-trigger="every 2s [document.visibilityState === 'visible']"
+  hx-trigger="every 2s [document.visibilityState === 'visible' && isPollDue(this)], downloadsChanged from:body"
   hx-target="this"
   hx-swap="morph:outerHTML">
   {% for download in downloads %}
@@ -14,13 +14,15 @@
         hx-confirm="{{ _('Abort this download?') }}">{{ _('Abort') }}</button>
       {% endif %}
     </header>
-    <progress class="download-progress" max="100" value="{{ download.percent }}"
-      aria-label="{{ _('Progress') }}: {{ download.name }}">{{ download.percent }}%</progress>
+    <div class="download-bar">
+      <progress class="download-progress" max="100" value="{{ download.percent }}"
+        aria-label="{{ _('Progress') }}: {{ download.name }}">{{ download.percent }}%</progress>
+      <span>{{ download.percent }}%</span>
+    </div>
     <dl class="download-facts">
-      <div><dt>{{ _('Package') }}</dt><dd>{{ download.package_name }}</dd></div>
+      <div><dt>{{ _('Package') }}</dt><dd><a href="{{ url_for('app.queue', expanded=download.package_id) }}#package-{{ download.package_id }}">{{ download.package_name }}</a></dd></div>
       <div><dt>{{ _('Hoster') }}</dt><dd>{{ download.plugin }}</dd></div>
       <div><dt>{{ _('Size') }}</dt><dd>{{ download.format_size }}</dd></div>
-      <div><dt>{{ _('Progress') }}</dt><dd>{{ download.percent }}%</dd></div>
       {% if download.status == 5 %}
       <div><dt>{{ _('Waiting') }}</dt><dd>{{ download.format_wait }}</dd></div>
       {% else %}

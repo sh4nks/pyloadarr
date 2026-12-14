@@ -1,10 +1,12 @@
 import base64
 import io
+import itertools
 import json
 import os
 import re
 import time
 from html import unescape
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -177,6 +179,15 @@ def test_layout_links_app_icons(anonymous_client):
     assert response.mimetype == "image/png"
 
 
+def test_service_worker_knows_the_page_for_an_unreachable_server(anonymous_client):
+    worker = anonymous_client.get("/sw.js")
+    offline_page = anonymous_client.get("/offline")
+
+    assert worker.mimetype == "text/javascript"
+    assert 'const OFFLINE_URL = "/offline";' in worker.get_data(as_text=True)
+    assert "<h1>Server not reachable</h1>" in offline_page.get_data(as_text=True)
+
+
 def test_manifest_lists_nova_icons(anonymous_client):
     response = anonymous_client.get("/manifest.json")
     manifest = response.get_json(force=True)
@@ -198,6 +209,10 @@ def test_manifest_lists_nova_icons(anonymous_client):
         icon_response = anonymous_client.get(icon["src"])
         assert icon_response.status_code == 200
         assert icon_response.mimetype == "image/png"
+
+
+def _text(html):
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
 
 
 def _tile_texts(html):
@@ -240,11 +255,139 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
     assert '<progress class="package-progress" max="6" value="3"' in html
 
 
+@pytest.mark.parametrize(
+    "link_counts, attention",
+    [
+        (
+            [(1, 8, 2), (1, 0, 1), (2, 0, 3), (3, 1, 1), (4, 6, 1), (5, 3, 4)],
+            [
+                (
+                    "/queue?state=failed",
+                    "1 package in the queue has failed or offline links",
+                ),
+                (
+                    "/collector?state=failed",
+                    "2 collected packages have failed or offline links",
+                ),
+            ],
+        ),
+        ([(1, 0, 3), (2, 12, 1), (3, 2, 1), (4, 3, 1), (5, 4, 1)], []),
+    ],
+)
+def test_overview_points_to_the_packages_with_failed_links(
+    user_client, pyload_core, monkeypatch, link_counts, attention
+):
+    from pyload.core.datatypes.data import PackageData
+
+    def packages(*package_ids):
+        return [
+            PackageData(
+                pid=pid, name=f"p{pid}", folder="", site="", password="", dest=0, order=pid
+            )
+            for pid in package_ids
+        ]
+
+    monkeypatch.setattr(pyload_core.api, "get_queue", lambda: packages(1, 2))
+    monkeypatch.setattr(pyload_core.api, "get_collector", lambda: packages(3, 4, 5))
+    monkeypatch.setattr(pyload_core.db, "get_link_status_counts", lambda: link_counts)
+
+    html = user_client.get("/fragments/overview").get_data(as_text=True)
+
+    assert re.findall(r'<li><a href="([^"]+)">([^<]+)</a></li>', html) == attention
+    assert ('id="attention"' in html) == bool(attention)
+
+
 def test_overview_hides_free_space_without_status_permission(list_only_client):
     html = list_only_client.get("/fragments/overview").get_data(as_text=True)
 
     assert "Queue" in html
     assert "Free space" not in html
+
+
+@pytest.fixture
+def activity_log(pyload_core, monkeypatch):
+    monkeypatch.setattr(
+        "pyload.plugins.addons.ActivityLog.time",
+        SimpleNamespace(time=lambda: 1930478400),
+    )
+    pyload_core.db.del_storage("ActivityLog", "entries")
+    yield pyload_core.addon_manager.plugin_map["ActivityLog"]
+    pyload_core.db.del_storage("ActivityLog", "entries")
+
+
+def _activity_texts(html):
+    entries = re.findall(r'<li class="activity-entry">.*?</li>', html, re.DOTALL)
+    return [
+        " ".join(unescape(re.sub(r"<[^>]+>", " ", entry)).split()) for entry in entries
+    ]
+
+
+def test_dashboard_lists_the_recent_activity(user_client, activity_log):
+    report = SimpleNamespace(name="Quux Report")
+    station = SimpleNamespace(name="Zorblax Station S01")
+    season = Path("/library/Zorblax Station/Season 01")
+
+    def offline(pypack, name):
+        return SimpleNamespace(
+            name=name,
+            error="",
+            package=lambda: pypack,
+            get_status_name=lambda: "offline",
+        )
+
+    activity_log.package_finished(report)
+    activity_log.download_failed(offline(station, "zorblax.e01.mkv"))
+    activity_log.download_failed(offline(station, "zorblax.e02.mkv"))
+    activity_log.download_failed(offline(report, "quux.pdf"))
+    activity_log.media_library_moved(station, [season / "e03.mkv", season / "e03.srt"])
+    for _ in range(2):
+        activity_log.media_library_not_moved(report, "Folder not found: /library")
+    activity_log.package_extracted(report)
+    activity_log.package_extract_failed(station)
+
+    html = user_client.get("/dashboard").get_data(as_text=True)
+
+    assert 'hx-get="/fragments/activity"' in html
+    assert html.index('id="downloads"') < html.index('id="activity"')
+    noon = "2031-03-05 12:00 UTC"
+    assert _activity_texts(html) == [
+        f"{noon} Extraction failed Zorblax Station S01",
+        f"{noon} Extracted Quux Report",
+        f"{noon} Not moved to library Quux Report Folder not found: /library",
+        f"{noon} Moved to library Zorblax Station S01 2 files {season}",
+        f"{noon} Failed Quux Report quux.pdf: offline",
+        f"{noon} Failed Zorblax Station S01 2 links zorblax.e02.mkv: offline",
+        f"{noon} Finished Quux Report",
+    ]
+    assert re.findall(r'class="badge badge-(\w+)"', html.split('id="activity"')[1]) == [
+        "danger",
+        "ok",
+        "danger",
+        "ok",
+        "danger",
+        "danger",
+        "ok",
+    ]
+    assert '<time datetime="2031-03-05T12:00:00+00:00" data-local-time>' in html
+
+
+def test_activity_fragment_says_when_nothing_has_happened(user_client, activity_log):
+    response = user_client.get("/fragments/activity")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert html.lstrip().startswith('<section id="activity"')
+    assert "Nothing has happened yet" in html
+
+
+def test_dashboard_has_no_activity_while_the_addon_is_off(user_client, pyload_core):
+    pyload_core.addon_manager.deactivate_addon("ActivityLog")
+    html = user_client.get("/dashboard").get_data(as_text=True)
+    fragment = user_client.get("/fragments/activity").get_data(as_text=True)
+    pyload_core.addon_manager.activate_addon("ActivityLog")
+
+    assert 'id="activity"' not in html
+    assert fragment.strip() == ""
 
 
 def test_status_fragment(user_client):
@@ -255,8 +398,7 @@ def test_status_fragment(user_client):
     assert html.lstrip().startswith('<section id="status"')
     assert 'hx-swap="morph:outerHTML"' in html
     assert "<html" not in html
-    assert '<span class="visually-hidden"> Active</span>' in html
-    assert '<span class="visually-hidden"> Total</span>' in html
+    assert re.search(r"Queue: \d+ active · \d+ queued · \d+ total", _text(html))
 
 
 def test_downloads_fragment_shows_empty_state(user_client):
@@ -273,6 +415,7 @@ def test_downloads_fragment_shows_empty_state(user_client):
     [
         "/fragments/status",
         "/fragments/downloads",
+        "/fragments/activity",
         "/fragments/packages/queue",
         "/fragments/packages/1/edit",
         "/fragments/captcha",
@@ -339,8 +482,10 @@ def test_downloads_fragment_lists_active_downloads(
     assert "Ünïcode &lt;file&gt;.zip" in html
     assert '<progress class="download-progress" max="100" value="75"' in html
     assert 'aria-label="Progress: Ünïcode &lt;file&gt;.zip"' in html
+    assert "<span>75%</span>" in html
+    assert "<dt>Progress</dt>" not in html
     assert "2.00 KiB/s" in html
-    assert "My package" in html
+    assert '<a href="/queue?expanded=1#package-1">My package</a>' in html
     assert 'class="empty"' not in html
 
 
@@ -460,7 +605,7 @@ def test_link_that_is_only_decrypted_or_extracted_is_no_running_download(
 
     html = user_client.get("/fragments/status").get_data(as_text=True)
 
-    assert '<b title="Active">1</b>' in html
+    assert "<b>1</b> <span class=\"status-label\">active</span>" in html
     assert _queue_state(html) == "Paused"
     assert 'id="server-stop"' not in html
 
@@ -536,6 +681,8 @@ def test_status_shows_the_download_limits(user_client, pyload_core, stored_limit
     assert '<b title="Maximum parallel downloads">5</b>' in limited
     assert '<b title="Maximum connections for one download">2</b>' in limited
     assert '<b title="Maximum connections for one download">no limit</b>' in unlimited
+    assert "Limits: 5 downloads · 2 connections" in _text(limited)
+    assert "Limits: 5 downloads · no limit on connections" in _text(unlimited)
 
 
 def test_limits_dialog_opens_with_the_stored_values(
@@ -812,6 +959,118 @@ def test_add_package_validation_keeps_input(user_client, pyload_core):
     assert len(pyload_core.api.get_queue()) == before
 
 
+def _duplicates(html):
+    return re.findall(
+        r'<li><span class="duplicate-link">([^<]+)</span> <span class="hint">([^<]+)</span></li>',
+        html,
+    )
+
+
+def _choices(html):
+    buttons = re.findall(r'<button type="submit" id="add-package-[^>]+>', html)
+    return [re.findall(r'(?:id|value)="([^"]*)"', button) for button in buttons]
+
+
+NEW_ONLY = ["add-package-new", "skip"]
+ALL_LINKS = ["add-package-all", "add"]
+
+
+def test_add_package_asks_about_links_that_are_already_there(
+    user_client, pyload_core, add_collector_package
+):
+    add_collector_package("nova <first>", ["http://localhost/one.bin"])
+    partly_new = base64.b64encode(b"http://localhost/two.bin http://localhost/three.bin")
+    links = [
+        "http://localhost/two.bin",
+        base64.b64encode(b"http://localhost/one.bin").decode(),
+        partly_new.decode(),
+        "http://localhost/three.bin",
+        "http://localhost/two.bin",
+    ]
+
+    response = user_client.post(
+        "/fragments/packages", data={"name": "nova second", "links": "\n".join(links)}
+    )
+    html = response.get_data(as_text=True)
+
+    assert "3 links are already there:" in html
+    assert _duplicates(html) == [
+        ("http://localhost/one.bin", "Packages: nova &lt;first&gt;"),
+        ("http://localhost/three.bin", "Twice in these links"),
+        ("http://localhost/two.bin", "Twice in these links"),
+    ]
+    assert _choices(html) == [NEW_ONLY, ALL_LINKS]
+    assert "HX-Trigger" not in response.headers
+    assert _packages_named(pyload_core, "nova second") == []
+
+
+@pytest.mark.parametrize(
+    "decision, added",
+    [
+        ("skip", ["http://localhost/two.bin"]),
+        ("add", ["http://localhost/one.bin", "http://localhost/two.bin"] * 2),
+    ],
+)
+def test_add_package_leaves_out_the_links_that_are_already_there_or_adds_them_all(
+    user_client, pyload_core, add_collector_package, online_check, decision, added
+):
+    add_collector_package("nova first", ["http://localhost/one.bin"])
+    checked = online_check({})
+    links = "\n".join(["http://localhost/one.bin", "http://localhost/two.bin"] * 2)
+
+    response = user_client.post(
+        "/fragments/packages",
+        data={"links": links, "destination": "collector", "duplicates": decision},
+    )
+    packages = _packages_named(pyload_core, added[0].rsplit("/", 1)[1].split(".")[0])
+    try:
+        assert "closeDialog" in json.loads(response.headers["HX-Trigger"])
+        assert checked == [[added[0]], 5]
+        (package,) = packages
+        assert [
+            link.url for link in pyload_core.api.get_package_data(package.pid).links
+        ] == added
+    finally:
+        pyload_core.api.delete_packages([package.pid for package in packages])
+
+
+def test_add_package_asks_again_when_every_link_is_already_there(
+    user_client, pyload_core, add_collector_package
+):
+    add_collector_package("nova first", ["http://localhost/one.bin"])
+
+    html = user_client.post(
+        "/fragments/packages",
+        data={
+            "name": "nova second",
+            "links": "http://localhost/one.bin",
+            "duplicates": "skip",
+        },
+    ).get_data(as_text=True)
+
+    assert "1 link is already there:" in html
+    assert _choices(html) == [ALL_LINKS]
+    assert _packages_named(pyload_core, "nova second") == []
+
+
+def test_add_package_keeps_the_choice_when_the_package_needs_a_name(
+    user_client, add_collector_package, online_check
+):
+    add_collector_package("nova first", ["https://host.example/file/AbCd123"])
+    online_check({})
+
+    html = user_client.post(
+        "/fragments/packages",
+        data={
+            "links": "https://host.example/file/AbCd123\nhttps://host.example/file/EfGh456",
+            "duplicates": "skip",
+        },
+    ).get_data(as_text=True)
+
+    assert "Enter a package name." in html
+    assert _choices(html) == [NEW_ONLY, ALL_LINKS]
+
+
 @pytest.fixture
 def online_check(pyload_core, monkeypatch):
     from pyload.core.datatypes.data import OnlineCheck, OnlineStatus
@@ -920,13 +1179,14 @@ def test_container_link_is_not_checked_before_the_queue_decrypts_it(
     assert checked == []
 
 
-def test_base64_encoded_link_names_the_package_after_its_file(
+def test_base64_encoded_links_name_the_package_after_the_first_file(
     online_check, added_package
 ):
     link = "https://host.example/files/Quux.Report.2031.pdf"
+    links = f"{link}\nhttps://host.example/files/Quux.Notes.pdf"
     checked = online_check({})
 
-    package = added_package("", base64.b64encode(link.encode()).decode())
+    package = added_package("", base64.b64encode(links.encode()).decode())
 
     assert package.name == "Quux.Report.2031"
     assert checked == [[link], 5]
@@ -1134,6 +1394,7 @@ POLLED_FRAGMENTS = [
     "/fragments/status",
     "/fragments/downloads",
     "/fragments/overview",
+    "/fragments/activity",
     "/fragments/packages/queue",
     "/fragments/packages/collector",
 ]
@@ -1157,6 +1418,79 @@ def test_poll_of_unchanged_fragment_is_answered_without_a_body(
     assert response.status_code == 304
     assert response.data == b""
     assert "X-CSRFToken" in response.headers
+
+
+EVENTS = "/fragments/events"
+
+
+@pytest.fixture
+def streams(user_client, monkeypatch):
+    from pyload.webui.app.blueprints import fragments_blueprint
+
+    monkeypatch.setattr(fragments_blueprint, "CHANGE_CHECK_SECONDS", 0)
+    opened = []
+
+    def open_stream():
+        opened.append(user_client.get(EVENTS, buffered=False))
+        return opened[-1]
+
+    def close_stream(response):
+        opened.remove(response)
+        response.close()
+
+    yield SimpleNamespace(open=open_stream, close=close_stream)
+    for response in opened:
+        response.close()
+
+
+def test_stream_names_everything_first_and_then_what_changed(
+    streams, add_collector_package
+):
+    stream = streams.open()
+    chunks = stream.iter_encoded()
+
+    assert stream.mimetype == "text/event-stream"
+    assert next(chunks) == (
+        b"event: statusChanged\ndata:\n\n"
+        b"event: downloadsChanged\ndata:\n\n"
+        b"event: packagesChanged\ndata:\n\n"
+    )
+    assert b":\n\n" in itertools.islice(chunks, 20)
+
+    add_collector_package()
+
+    assert b"event: packagesChanged\ndata:\n\n" in itertools.islice(chunks, 20)
+
+
+def test_stream_is_turned_away_while_every_slot_is_taken(streams):
+    from pyload.webui.app.blueprints import fragments_blueprint
+
+    slots = fragments_blueprint.free_change_streams
+    for _ in range(fragments_blueprint.MAX_CHANGE_STREAMS):
+        slots.acquire()
+    turned_away = streams.open()
+    for _ in range(fragments_blueprint.MAX_CHANGE_STREAMS):
+        slots.release()
+
+    assert turned_away.status_code == 204
+
+
+def test_closed_stream_frees_its_slot_and_its_listener_of_the_core(
+    streams, pyload_core
+):
+    from pyload.webui.app.blueprints import fragments_blueprint
+
+    listeners = pyload_core.event_manager.clients
+    before = len(listeners)
+    statuses = []
+    for _ in range(fragments_blueprint.MAX_CHANGE_STREAMS + 1):
+        stream = streams.open()
+        next(stream.iter_encoded())
+        statuses.append((stream.status_code, len(listeners) - before))
+        streams.close(stream)
+
+    assert statuses == [(200, 1)] * (fragments_blueprint.MAX_CHANGE_STREAMS + 1)
+    assert len(listeners) == before
 
 
 def test_large_fragment_is_compressed_for_the_poll_that_changed(
@@ -1268,6 +1602,7 @@ def test_package_pages_use_nova(user_client, path, destination):
     assert response.status_code == 200
     assert "bootstrap" not in html.lower()
     assert f'hx-get="/fragments/packages/{destination}"' in html
+    assert ("downloadsChanged from:body" in html) == (destination == "queue")
     assert 'hx-swap="morph:outerHTML"' in html
     assert "/web/_themes/nova/js/packages.js" in html
     assert '<dialog id="edit-package"' in html
@@ -1330,6 +1665,247 @@ def test_refresh_keeps_expanded_and_selected_packages(
     assert re.search(rf'name="selected" value="{second}"[^>]*checked', html)
     assert not re.search(rf'name="selected" value="{first}"[^>]*checked', html)
     assert "987654" not in html
+
+
+def _download(fid, package_id, **changes):
+    from pyload.core.datatypes.data import DownloadInfo
+    from pyload.core.datatypes.enums import DownloadStatus
+
+    values = {
+        "fid": fid,
+        "name": "s01e01.mkv",
+        "speed": 2048,
+        "eta": 2,
+        "format_eta": "00:00:02",
+        "bleft": 2048,
+        "size": 4096,
+        "format_size": "4.00 KiB",
+        "percent": 50,
+        "status": DownloadStatus.DOWNLOADING,
+        "statusmsg": "downloading",
+        "format_wait": "00:00:00",
+        "wait_until": 0,
+        "package_id": package_id,
+        "package_name": "",
+        "plugin": "",
+        "info": "",
+    }
+    return DownloadInfo(**values | changes)
+
+
+def _store_link(pyload_core, link_id, status, size):
+    pyfile = pyload_core.files.get_file(link_id)
+    pyfile.size = size
+    pyfile.set_status(status)
+    pyfile.release()
+
+
+@pytest.mark.parametrize(
+    "stored_sizes, bar, size, time_left",
+    [
+        (
+            (1024, 4096, 2048),
+            'max="7168" value="3072"',
+            "3.00 KiB / 7.00 KiB",
+            "00:00:02 left",
+        ),
+        (
+            (1024, 0, 2048),
+            'max="7168" value="3072"',
+            "3.00 KiB / 7.00 KiB",
+            "00:00:02 left",
+        ),
+        (
+            (0, 4096, 2048),
+            'max="6144" value="2048"',
+            "2.00 KiB / 6.00 KiB",
+            "00:00:02 left",
+        ),
+        ((1024, 4096, 0), 'max="3" value="1.5"', "3.00 KiB", None),
+    ],
+    ids=[
+        "every size is stored",
+        "size known to the download",
+        "finished link without size",
+        "open link without size",
+    ],
+)
+def test_package_bar_counts_bytes_once_every_open_link_has_a_size(
+    user_client,
+    pyload_core,
+    monkeypatch,
+    package_id,
+    stored_sizes,
+    bar,
+    size,
+    time_left,
+):
+    finished, loading, failed = _link_ids(pyload_core, package_id)
+    _store_link(pyload_core, finished, "finished", stored_sizes[0])
+    _store_link(pyload_core, loading, "downloading", stored_sizes[1])
+    _store_link(pyload_core, failed, "failed", stored_sizes[2])
+    monkeypatch.setattr(
+        pyload_core.api, "status_downloads", lambda: [_download(loading, package_id)]
+    )
+
+    html = user_client.get(COLLECTOR).get_data(as_text=True)
+
+    assert f'<progress class="package-progress" {bar}' in html
+    assert f'<span class="package-size">{size}</span>' in html
+    assert "2.00 KiB/s" in html
+    assert ("left" in html) == bool(time_left)
+    if time_left:
+        assert time_left in html
+
+
+def test_link_in_work_shows_its_progress(
+    user_client, pyload_core, monkeypatch, add_collector_package
+):
+    from pyload.core.datatypes.enums import DownloadStatus
+
+    package_id = add_collector_package(
+        links=[*PACKAGE_LINKS, "http://localhost/nova-d.bin"]
+    )
+    loading, waiting, processing, queued = _link_ids(pyload_core, package_id)
+    downloads = [
+        _download(loading, package_id, percent=25, format_eta="00:00:07"),
+        _download(
+            waiting,
+            package_id,
+            percent=0,
+            speed=0,
+            status=DownloadStatus.WAITING,
+            format_wait="00:01:30",
+            format_size="8.00 KiB",
+        ),
+        _download(
+            processing,
+            package_id,
+            percent=80,
+            speed=0,
+            status=DownloadStatus.PROCESSING,
+        ),
+    ]
+    monkeypatch.setattr(pyload_core.api, "status_downloads", lambda: downloads)
+
+    html = user_client.get(COLLECTOR, query_string={"expanded": package_id}).get_data(
+        as_text=True
+    )
+    rows = {
+        int(link_id): row
+        for link_id, row in re.findall(r'<li id="file-(\d+)"(.*?)</li>', html, re.S)
+    }
+
+    assert '<progress class="download-progress" max="100" value="25"' in rows[loading]
+    assert "2.00 KiB/s" in rows[loading]
+    assert "00:00:07 left" in rows[loading]
+    assert "Waiting: 00:01:30" in rows[waiting]
+    assert "KiB/s" not in rows[waiting]
+    assert "8.00 KiB &middot;" in rows[waiting]
+    assert (
+        '<progress class="download-progress" max="100" value="80"' in rows[processing]
+    )
+    assert "B/s" not in rows[processing]
+    assert "<progress" not in rows[queued]
+
+
+def _package_chips(html):
+    return {
+        int(package_id): re.findall(r'class="badge badge-(\w+)">([^<]*)<', row)
+        for package_id, row in re.findall(
+            r'<li id="package-(\d+)"(.*?)</li>', html, re.S
+        )
+    }
+
+
+def _store_links(pyload_core, package_id, *statuses):
+    for link_id, status in zip(_link_ids(pyload_core, package_id), statuses):
+        _store_link(pyload_core, link_id, status, 0)
+
+
+def test_package_row_names_the_states_of_its_links(
+    user_client, pyload_core, add_collector_package
+):
+    mixed = add_collector_package("nova mixed")
+    _store_links(pyload_core, mixed, "failed", "downloading", "finished")
+    done = add_collector_package("nova done")
+    _store_links(pyload_core, done, "finished", "finished", "skipped")
+    untouched = add_collector_package("nova untouched")
+
+    chips = _package_chips(user_client.get(COLLECTOR).get_data(as_text=True))
+
+    assert chips[mixed] == [("active", "1 downloading"), ("danger", "1 failed")]
+    assert chips[done] == [("ok", "2 finished")]
+    assert chips[untouched] == []
+
+
+@pytest.fixture
+def packages_by_state(pyload_core, add_collector_package):
+    packages = {
+        state: add_collector_package(f"nova {state}")
+        for state in ("active", "failed", "finished", "untouched")
+    }
+    _store_links(pyload_core, packages["active"], "waiting")
+    _store_links(pyload_core, packages["failed"], "offline")
+    _store_links(pyload_core, packages["finished"], "finished", "skipped", "finished")
+    return packages
+
+
+@pytest.mark.parametrize(
+    "state, listed",
+    [
+        ("active", ["active"]),
+        ("failed", ["failed"]),
+        ("finished", ["finished"]),
+        ("", ["active", "failed", "finished", "untouched"]),
+        ("no such state", ["active", "failed", "finished", "untouched"]),
+    ],
+)
+def test_state_filter_lists_the_packages_in_that_state(
+    user_client, packages_by_state, state, listed
+):
+    html = user_client.get(COLLECTOR, query_string={"state": state}).get_data(
+        as_text=True
+    )
+
+    assert _listed_package_ids(html) == [packages_by_state[name] for name in listed]
+    checked = state if state in listed else ""
+    assert f'name="state" value="{checked}" autocomplete="off" checked' in html
+    assert len(re.findall(r'name="state"[^>]* checked', html)) == 1
+
+
+def test_state_filter_counts_the_packages_of_each_state(user_client, packages_by_state):
+    html = user_client.get(COLLECTOR, query_string={"state": "failed"}).get_data(
+        as_text=True
+    )
+
+    counts = re.findall(r'(\w+) <span class="chip-count">(\d+)</span>', html)
+
+    assert counts == [("All", "4"), ("Active", "1"), ("Failed", "1"), ("Finished", "1")]
+
+
+def test_state_without_a_package_says_so_and_keeps_the_filter(user_client, package_id):
+    html = user_client.get(COLLECTOR, query_string={"state": "failed"}).get_data(
+        as_text=True
+    )
+
+    assert _listed_package_ids(html) == []
+    assert "No package is in this state" in html
+    assert "No collected packages" not in html
+    assert 'id="state-filter"' in html
+
+
+def test_page_reads_the_list_state_from_its_address(user_client, packages_by_state):
+    failed = packages_by_state["failed"]
+
+    html = user_client.get(
+        "/collector", query_string={"state": "failed", "search": "nova", "expanded": failed}
+    ).get_data(as_text=True)
+
+    assert _listed_package_ids(html) == [failed]
+    assert f'id="package-details-{failed}"' in html
+    assert 'id="package-search"' in html
+    assert 'value="nova"' in html
 
 
 @pytest.mark.parametrize(
@@ -1497,15 +2073,16 @@ def test_link_is_skipped_and_turned_on_again(user_client, pyload_core, package_i
     assert _link_status(pyload_core, first) == 4
     assert _link_status(pyload_core, second) != 4
     assert f'id="file-skip-{first}"' not in skipped
-    assert f'id="file-restart-{first}"' in skipped
+    assert f'id="file-unskip-{first}"' in skipped
     assert f'id="file-skip-{second}"' in skipped
+    assert f'id="file-unskip-{second}"' not in skipped
 
-    restarted = user_client.post(
-        f"{COLLECTOR}/files/{first}/restart", data={"expanded": package_id}
+    unskipped = user_client.post(
+        f"{COLLECTOR}/files/{first}/unskip", data={"expanded": package_id}
     ).get_data(as_text=True)
 
-    assert _link_status(pyload_core, first) != 4
-    assert f'id="file-skip-{first}"' in restarted
+    assert _link_status(pyload_core, first) == 3
+    assert f'id="file-skip-{first}"' in unskipped
 
 
 def test_skip_stops_an_active_link_first(user_client, pyload_core, package_id):
@@ -1675,10 +2252,7 @@ def test_delete_stops_the_download_of_a_link_first(
 def test_delete_stops_the_downloads_of_the_packages_first(
     user_client, pyload_core, monkeypatch, package_id
 ):
-    downloads = [
-        SimpleNamespace(fid=7, package_id=package_id),
-        SimpleNamespace(fid=8, package_id=package_id + 1),
-    ]
+    downloads = [_download(7, package_id), _download(8, package_id + 1)]
     api = Mock()
     monkeypatch.setattr(pyload_core.api, "status_downloads", lambda: downloads)
     monkeypatch.setattr(pyload_core.api, "stop_downloads", api.stop_downloads)
@@ -1703,6 +2277,54 @@ def test_list_actions_call_the_api(
     assert response.status_code == 200
     assert calls == [()]
     assert "showToast" in json.loads(response.headers["HX-Trigger"])
+
+
+@pytest.mark.parametrize("destination, left", [("collector", (1, 3)), ("queue", (3, 2))])
+def test_delete_offline_removes_the_offline_links_of_that_list_only(
+    user_client, pyload_core, add_collector_package, destination, left
+):
+    from pyload.core.datatypes.enums import Destination
+
+    collected = add_collector_package("nova collected")
+    _store_links(pyload_core, collected, "offline", "online", "offline")
+    queued = add_collector_package("nova queued")
+    _store_links(pyload_core, queued, "offline", "queued", "temp. offline")
+    pyload_core.api.move_packages(Destination.QUEUE, [queued])
+
+    response = user_client.post(f"/fragments/packages/{destination}/delete-offline")
+
+    message = json.loads(response.headers["HX-Trigger"])["showToast"]["message"]
+    assert message == "Offline links deleted"
+    assert (
+        len(_link_ids(pyload_core, collected)),
+        len(_link_ids(pyload_core, queued)),
+    ) == left
+
+
+@pytest.mark.parametrize(
+    "link_counts, question",
+    [
+        ([(0, 1, 2), (0, 2, 1)], "Delete the 2 offline links of this list?"),
+        ([(0, 6, 1), (0, 8, 1), (0, 2, 1)], None),
+    ],
+)
+def test_delete_offline_is_offered_while_the_list_has_offline_links(
+    user_client, list_only_client, pyload_core, monkeypatch, package_id, link_counts, question
+):
+    monkeypatch.setattr(
+        pyload_core.db,
+        "get_link_status_counts",
+        lambda: [(package_id, status, count) for _, status, count in link_counts],
+    )
+
+    html = user_client.get(COLLECTOR).get_data(as_text=True)
+    without_permission = list_only_client.get(COLLECTOR).get_data(as_text=True)
+
+    assert re.findall(r'id="delete-offline".*?hx-confirm="([^"]+)"', html, re.S) == (
+        [question] if question else []
+    )
+    assert 'id="delete-offline"' not in without_permission
+    assert list_only_client.post(f"{COLLECTOR}/delete-offline").status_code == 403
 
 
 def test_edit_package(user_client, pyload_core, package_id):
@@ -1806,6 +2428,7 @@ def test_package_actions_require_their_permission(list_only_client, package_id):
     assert f'id="package-toggle-{package_id}"' in html
     assert 'class="link"' in html
     assert "hx-post" not in html
+    assert "popovertarget" not in html
     assert 'name="selected"' not in html
     assert "data-drag-handle" not in html
 

@@ -19,13 +19,38 @@
 {% endif %}
 {% endmacro %}
 
+{% macro menu_action(package_id, action, label) %}
+<button type="button" id="package-{{ action }}-{{ package_id }}" class="menu-item"
+  popovertarget="package-menu-{{ package_id }}" popovertargetaction="hide"
+  hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package_id, action=action) }}">{{ label }}</button>
+{% endmacro %}
+
 <form id="packages" class="packages"
   hx-get="{{ url_for('fragments.packages', destination=destination) }}"
-  hx-trigger="every 5s [document.visibilityState === 'visible' && !document.body.classList.contains('is-dragging')], packagesChanged from:body"
+  hx-trigger="every 5s [document.visibilityState === 'visible' && !document.body.classList.contains('is-dragging') && isPollDue(this)], packagesChanged from:body{% if destination == 'queue' %}, downloadsChanged from:body{% endif %}"
   hx-target="this"
   hx-swap="morph:outerHTML"
   hx-sync="this:queue first">
   <div class="packages-body" hx-sync="closest form:queue all">
+
+    {% if package_count %}
+    <fieldset id="state-filter" class="state-filter"
+      hx-get="{{ url_for('fragments.packages', destination=destination) }}"
+      hx-trigger="change" hx-include="closest form">
+      <legend class="visually-hidden">{{ _('Show') }}</legend>
+      {% for value, label, count in [
+        ('', _('All'), package_count),
+        ('active', _('Active'), state_counts.active),
+        ('failed', _('Failed'), state_counts.failed),
+        ('finished', _('Finished'), state_counts.finished),
+      ] %}
+      <label class="chip">
+        <input type="radio" name="state" value="{{ value }}" autocomplete="off" {% if state == value %}checked{% endif %}>
+        {{ label }} <span class="chip-count">{{ count }}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
 
     <div class="toolbar">
       {% if packages and (perms.MODIFY or perms.DELETE) %}
@@ -44,6 +69,7 @@
         {% endif %}
         {% if perms.DELETE %}
         <button type="button" id="bulk-delete" class="button button-small button-danger"
+          title="{{ _('Shortcut: Delete') }}" aria-keyshortcuts="Delete"
           hx-post="{{ url_for('fragments.packages_action', destination=destination, action='delete') }}"
           hx-confirm="{{ _('Delete the selected packages?') }}">{{ _('Delete') }}</button>
         {% endif %}
@@ -56,6 +82,12 @@
         {% if perms.MODIFY %}
         <button type="button" id="restart-failed" class="button button-small"
           hx-post="{{ url_for('fragments.packages_action', destination=destination, action='restart-failed') }}">{{ _('Restart Failed') }}</button>
+        {% endif %}
+        {% if perms.DELETE and offline_links %}
+        <button type="button" id="delete-offline" class="button button-small"
+          title="{{ _('Removes the links of this list that are offline') }}"
+          hx-post="{{ url_for('fragments.packages_action', destination=destination, action='delete-offline') }}"
+          hx-confirm="{{ ngettext('Delete the offline link of this list?', 'Delete the %(num)d offline links of this list?', offline_links) }}">{{ _('Delete Offline') }}</button>
         {% endif %}
         {% if perms.DELETE %}
         <button type="button" id="delete-finished" class="button button-small"
@@ -70,6 +102,7 @@
       {% for package in packages %}
       {% set is_expanded = package.pid in links %}
       {% set links_total = package.linkstotal or 0 %}
+      {% set package_progress = progress[package.pid] %}
       <li id="package-{{ package.pid }}" class="package" data-sortable-item data-order="{{ package.order }}"
         data-order-url="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='order') }}">
 
@@ -85,14 +118,26 @@
             <span class="chevron" aria-hidden="true"></span>
             <span class="package-name">{{ package.name }}</span>
           </button>
-          <span class="package-counts">
-            <span>{{ package.linksdone or 0 }} / {{ links_total }}</span>
-            <span class="package-size">{{ (package.sizedone or 0)|formatsize }} / {{ (package.sizetotal or 0)|formatsize }}</span>
+          <span class="package-meta">
+            {% if chips[package.pid] %}
+            <span class="package-states">
+              {% for status, count in chips[package.pid] %}
+              <span class="badge badge-{{ status_tones.get(status, 'idle') }}">{{ count }} {{ status_names[status] }}</span>
+              {% endfor %}
+            </span>
+            {% endif %}
+            <span class="package-counts">
+              <span>{{ package.linksdone or 0 }} / {{ links_total }}</span>
+              <span class="package-size">{{ package_progress.size_done|formatsize }}{% if package_progress.size_total %} / {{ package_progress.size_total|formatsize }}{% endif %}</span>
+              {% if package_progress.speed %}
+              <span class="package-speed">{{ package_progress.speed|formatsize }}/s{% if package_progress.time_left %} &middot; {{ _('%(time)s left', time=package_progress.time_left) }}{% endif %}</span>
+              {% endif %}
+            </span>
           </span>
           {{ order_controls({'endpoint': 'fragments.package_action', 'destination': destination, 'package_id': package.pid, 'action': 'order'}, packages, loop.index0, package.name) }}
         </div>
 
-        <progress class="package-progress" max="{{ links_total or 1 }}" value="{{ package.linksdone or 0 }}"
+        <progress class="package-progress" max="{{ package_progress.maximum or 1 }}" value="{{ package_progress.value }}"
           aria-label="{{ _('Progress') }}: {{ package.name }}"></progress>
 
         {% if is_expanded %}
@@ -107,25 +152,28 @@
 
           <div class="package-actions">
             {% if perms.MODIFY %}
-            <button type="button" id="package-restart-{{ package.pid }}" class="button button-small"
-              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='restart') }}">{{ _('Restart') }}</button>
-            <button type="button" id="package-recheck-{{ package.pid }}" class="button button-small"
-              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='recheck') }}">{{ _('Check online') }}</button>
             <button type="button" id="package-edit-{{ package.pid }}" class="button button-small"
               hx-get="{{ url_for('fragments.edit_package', package_id=package.pid) }}"
               hx-target="#edit-package" hx-swap="innerHTML">{{ _('Edit') }}</button>
             <button type="button" id="package-move-{{ package.pid }}" class="button button-small"
               hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='move') }}">{{ _('Move to') }} {{ other_label }}</button>
-            <button type="button" id="package-reverse-{{ package.pid }}" class="button button-small"
-              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='reverse') }}">{{ _('Reverse order') }}</button>
             {% endif %}
-            {% if can_extract %}
-            <button type="button" id="package-extract-{{ package.pid }}" class="button button-small"
-              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='extract') }}">{{ _('Extract') }}</button>
-            {% endif %}
-            {% if can_move_to_library %}
-            <button type="button" id="package-library-{{ package.pid }}" class="button button-small"
-              hx-post="{{ url_for('fragments.package_action', destination=destination, package_id=package.pid, action='library') }}">{{ _('Move to library') }}</button>
+            {% if perms.MODIFY or can_extract or can_move_to_library %}
+            <button type="button" id="package-more-{{ package.pid }}" class="button button-small menu-button"
+              popovertarget="package-menu-{{ package.pid }}">{{ _('More') }}<span class="chevron" aria-hidden="true"></span></button>
+            <div id="package-menu-{{ package.pid }}" class="menu" popover>
+              {% if perms.MODIFY %}
+              {{ menu_action(package.pid, 'restart', _('Restart')) }}
+              {{ menu_action(package.pid, 'recheck', _('Check online')) }}
+              {{ menu_action(package.pid, 'reverse', _('Reverse order')) }}
+              {% endif %}
+              {% if can_extract %}
+              {{ menu_action(package.pid, 'extract', _('Extract')) }}
+              {% endif %}
+              {% if can_move_to_library %}
+              {{ menu_action(package.pid, 'library', _('Move to library')) }}
+              {% endif %}
+            </div>
             {% endif %}
             {% if perms.DELETE %}
             <button type="button" id="package-delete-{{ package.pid }}" class="button button-small button-danger"
@@ -147,6 +195,8 @@
               {% if perms.MODIFY %}
               <button type="button" id="links-skip-{{ package.pid }}" class="button button-small"
                 hx-post="{{ url_for('fragments.links_action', destination=destination, package_id=package.pid, action='skip') }}">{{ _('Skip') }}</button>
+              <button type="button" id="links-unskip-{{ package.pid }}" class="button button-small"
+                hx-post="{{ url_for('fragments.links_action', destination=destination, package_id=package.pid, action='unskip') }}">{{ _('Unskip') }}</button>
               <button type="button" id="links-restart-{{ package.pid }}" class="button button-small"
                 hx-post="{{ url_for('fragments.links_action', destination=destination, package_id=package.pid, action='restart') }}">{{ _('Restart') }}</button>
               {% endif %}
@@ -169,10 +219,28 @@
               <span class="link-name" title="{{ link.url }}">{{ link.name }}</span>
               <span class="badge badge-{{ status_tones.get(link.status|int, 'idle') }}">{{ link.statusmsg }}</span>
               {% if link.error %}<span class="link-error">{{ link.error }}</span>{% endif %}
-              <span class="link-meta">{{ link.format_size }} &middot; {{ link.plugin }}</span>
+              {% set download = downloads.get(link.fid) %}
+              {% if download %}
+              <span class="link-progress">
+                <progress class="download-progress" max="100" value="{{ download.percent }}"
+                  aria-label="{{ _('Progress') }}: {{ link.name }}">{{ download.percent }}%</progress>
+                <span>{{ download.percent }}%</span>
+                {% if download.status == 5 %}
+                <span>{{ _('Waiting') }}: {{ download.format_wait }}</span>
+                {% elif download.status == 12 %}
+                <span>{{ download.speed|formatsize }}/s</span>
+                <span>{{ _('%(time)s left', time=download.format_eta) }}</span>
+                {% endif %}
+              </span>
+              {% endif %}
+              <span class="link-meta">{{ download.format_size if download else link.format_size }} &middot; {{ link.plugin }}</span>
               <span class="link-actions">
                 {% if perms.MODIFY %}
-                {% if link.status|int not in (0, 4) %}
+                {% if link.status|int == 4 %}
+                <button type="button" id="file-unskip-{{ link.fid }}" class="button button-small"
+                  title="{{ _('Download this link after all') }}"
+                  hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='unskip') }}">{{ _('Unskip') }}</button>
+                {% elif link.status|int != 0 %}
                 <button type="button" id="file-skip-{{ link.fid }}" class="button button-small"
                   title="{{ _('Do not download this link') }}"
                   hx-post="{{ url_for('fragments.file_action', destination=destination, file_id=link.fid, action='skip') }}">{{ _('Skip') }}</button>
@@ -200,6 +268,8 @@
     </ol>
     {% elif search %}
     <p class="empty">{{ _('No package matches the search') }}</p>
+    {% elif state %}
+    <p class="empty">{{ _('No package is in this state') }}</p>
     {% else %}
     <p class="empty">{{ _('The queue is empty') if destination == 'queue' else _('No collected packages') }}</p>
     {% endif %}

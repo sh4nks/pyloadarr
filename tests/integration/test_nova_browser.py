@@ -21,9 +21,11 @@ from werkzeug.serving import make_server
 
 from pyload.core.datatypes.data import OnlineCheck, OnlineStatus
 from pyload.core.datatypes.enums import Destination
+from pyload.webui.app.blueprints import fragments_blueprint
 
 BROWSER_TIME_ZONE = "Pacific/Kiritimati"
 TOAST_LIFETIME_MS = 5000
+OFFLINE_RETRY_MS = 5000
 STATUS_POLL_MS = 2000
 ADMIN = {"username": "nova_browser", "password": "nova_browser_password"}
 
@@ -53,7 +55,8 @@ CAPTCHA_FRAME = f"""<!DOCTYPE html>
 
 @pytest.fixture(scope="session")
 def browser_context_args(browser_context_args):
-    return {**browser_context_args, "timezone_id": BROWSER_TIME_ZONE}
+    #: Playwright does not route what a service worker requests
+    return {**browser_context_args, "timezone_id": BROWSER_TIME_ZONE, "service_workers": "block"}
 
 
 @pytest.fixture(scope="module")
@@ -79,12 +82,34 @@ def admin(app, pyload_core):
         pyload_core.api.remove_user(ADMIN["username"])
 
 
+@pytest.fixture
+def change_stream(page):
+    """Lets the pages of a test follow the stream of changes, which looks for them more often."""
+    interval = fragments_blueprint.CHANGE_CHECK_SECONDS
+    fragments_blueprint.CHANGE_CHECK_SECONDS = 0.05
+    yield
+    page.goto("about:blank")
+    wait_until(
+        lambda: fragments_blueprint.free_change_streams._value
+        == fragments_blueprint.MAX_CHANGE_STREAMS
+    )
+    fragments_blueprint.CHANGE_CHECK_SECONDS = interval
+
+
+@pytest.fixture(autouse=True)
+def pages_poll_unless_the_test_asks_for_the_change_stream(request, page):
+    if "change_stream" not in request.fixturenames:
+        page.route("**/fragments/events", lambda route: route.abort())
+
+
 def sign_in(page, live_server):
     page.goto(f"{live_server}/login")
     page.fill("#username", ADMIN["username"])
     page.fill("#password", ADMIN["password"])
     page.click("#login button[type='submit']")
     expect(page).to_have_url(f"{live_server}/dashboard")
+    #: A clock that is moved before the scripts of the page ran fires none of their timers
+    page.wait_for_load_state()
 
 
 @pytest.fixture
@@ -327,6 +352,22 @@ def test_waiting_captcha_marks_the_tab_title_on_load(page, live_server, admin, a
     expect(toast(page, "New Captcha Request")).to_have_count(0)
 
 
+def test_waiting_captcha_puts_a_badge_on_the_tab_icon(
+    page, live_server, admin, pyload_core, add_captcha
+):
+    page.clock.install()
+    task = add_captcha()
+    sign_in(page, live_server)
+    tab_icon = page.locator('link[rel="icon"]')
+
+    expect(tab_icon).to_have_attribute("href", re.compile("^data:image/png"))
+
+    pyload_core.captcha_manager.remove_task(task)
+    skip_to_next_status_poll(page)
+
+    expect(tab_icon).to_have_attribute("href", re.compile(r"favicon\.ico$"), timeout=1000)
+
+
 def test_textual_captcha_is_solved_in_the_dialog(page_with_captcha):
     page, task = page_with_captcha()
     dialog = page.locator("#captcha")
@@ -469,6 +510,76 @@ def test_selected_links_are_skipped_together(
     expect(checked).to_have_count(0)
     links = sorted(pyload_core.api.get_package_data(package_id).links, key=lambda link: link.order)
     assert [link.status == 4 for link in links] == [True, False, True]
+
+
+def test_package_menu_opens_under_its_button_and_closes_after_an_action(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    package_id = add_collector_package("nova-menu")
+    page.goto(f"{live_server}/collector")
+    page.click(f"#package-toggle-{package_id}")
+    button = page.locator(f"#package-more-{package_id}")
+    menu = page.locator(f"#package-menu-{package_id}")
+    first_link = page.locator(f"#package-details-{package_id} .link-name").first
+    expect(first_link).to_have_text("nova-menu-a.bin")
+    expect(menu).to_be_hidden()
+
+    button.click()
+
+    expect(menu).to_be_visible()
+    button_box, menu_box = button.bounding_box(), menu.bounding_box()
+    assert menu_box["x"] == pytest.approx(button_box["x"], abs=1)
+    assert 0 <= menu_box["y"] - (button_box["y"] + button_box["height"]) < 10
+
+    page.click(f"#package-reverse-{package_id}")
+
+    expect(first_link).to_have_text("nova-menu-c.bin")
+    expect(menu).to_be_hidden()
+
+
+def test_open_package_menu_stays_open_when_the_list_is_refreshed(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    package_id = add_collector_package("nova-menu-refreshed")
+    page.goto(f"{live_server}/collector")
+    page.click(f"#package-toggle-{package_id}")
+    page.click(f"#package-more-{package_id}")
+    add_collector_package("nova-menu-other")
+
+    assert refresh_packages(page).status == 200
+
+    expect(page.locator(".package-name", has_text="nova-menu-other")).to_be_visible()
+    expect(page.locator(f"#package-menu-{package_id}")).to_be_visible()
+
+
+@pytest.fixture
+def open_package_links(signed_in_page, live_server, add_collector_package):
+    package_id = add_collector_package("nova-link-selection")
+    signed_in_page.goto(f"{live_server}/collector")
+    signed_in_page.click(f"#package-toggle-{package_id}")
+    links = signed_in_page.locator(f"#package-details-{package_id} .link")
+    expect(links).to_have_count(3)
+    return links
+
+
+def test_click_on_a_link_selects_it(open_package_links):
+    links = open_package_links
+
+    links.nth(1).locator(".link-name").click()
+
+    expect(links.locator("input[name='selected_links']:checked")).to_have_count(1)
+    expect(links.nth(1).locator("input[name='selected_links']")).to_be_checked()
+
+
+def test_shift_click_selects_the_links_in_between(open_package_links):
+    links = open_package_links
+
+    links.nth(0).locator(".link-name").click()
+    links.nth(2).locator(".link-name").click(modifiers=["Shift"])
+
+    expect(links.locator("input[name='selected_links']:checked")).to_have_count(3)
 
 
 def test_dragging_a_package_below_another_reorders_it(
@@ -680,6 +791,113 @@ def refresh_packages(page):
     return refresh.value
 
 
+def test_unreachable_server_gets_a_page_that_reloads_once_it_answers(browser, live_server, admin):
+    context = browser.new_context(service_workers="allow")
+    page = context.new_page()
+    page.clock.install()
+    sign_in(page, live_server)
+    page.wait_for_function("navigator.serviceWorker.controller !== null")
+
+    context.set_offline(True)
+    page.goto(f"{live_server}/queue")
+    expect(page.locator("h1")).to_have_text("Server not reachable")
+
+    context.set_offline(False)
+    page.clock.run_for(OFFLINE_RETRY_MS)
+    expect(page).to_have_title("Queue - pyLoadarr")
+    context.close()
+
+
+STATUS_FRAGMENT = "/fragments/status"
+IDLE_POLL_MS = 10000
+POLL_DELAY_MARGIN_MS = 500
+
+
+def record_status_requests(page):
+    requests = []
+    page.on(
+        "request",
+        lambda request: requests.append(request) if STATUS_FRAGMENT in request.url else None,
+    )
+
+    def count():
+        page.evaluate("0")
+        return len(requests)
+
+    return count
+
+
+def test_idle_page_polls_only_every_ten_seconds(page, live_server, admin):
+    page.clock.install()
+    sign_in(page, live_server)
+    status_requests = record_status_requests(page)
+
+    with page.expect_response(lambda response: STATUS_FRAGMENT in response.url):
+        page.clock.run_for(STATUS_POLL_MS + POLL_DELAY_MARGIN_MS)
+    page.clock.run_for(IDLE_POLL_MS - STATUS_POLL_MS)
+    assert status_requests() == 1
+
+    page.clock.run_for(STATUS_POLL_MS)
+    wait_until(lambda: status_requests() == 2)
+
+
+def follows_the_stream(page):
+    page.wait_for_function("changeStream.readyState === EventSource.OPEN")
+
+
+def test_change_on_the_server_reaches_the_page_through_the_stream(
+    page, live_server, admin, add_captcha, change_stream
+):
+    sign_in(page, live_server)
+    follows_the_stream(page)
+
+    add_captcha()
+
+    expect(page).to_have_title("(!) Dashboard - pyLoadarr", timeout=1500)
+
+
+def test_page_that_follows_the_stream_does_not_poll(page, live_server, admin, change_stream):
+    page.clock.install()
+    with page.expect_response(lambda response: STATUS_FRAGMENT in response.url):
+        sign_in(page, live_server)
+    follows_the_stream(page)
+    status_requests = record_status_requests(page)
+
+    page.clock.run_for(3 * STATUS_POLL_MS)
+
+    assert status_requests() == 0
+
+
+def test_change_during_a_drag_is_shown_once_the_drag_is_over(
+    page, live_server, admin, add_collector_package, change_stream
+):
+    sign_in(page, live_server)
+    with page.expect_response(lambda response: COLLECTOR_FRAGMENT in response.url):
+        page.goto(f"{live_server}/collector")
+    added = page.locator(".package-name", has_text="nova-during-drag")
+
+    page.evaluate("document.body.classList.add('is-dragging')")
+    add_collector_package("nova-during-drag")
+    page.wait_for_timeout(300)
+    expect(added).to_have_count(0)
+
+    page.evaluate(
+        "document.body.classList.remove('is-dragging');"
+        "document.body.dispatchEvent(new Event('dragend'))"
+    )
+    expect(added).to_be_visible()
+
+
+def test_hidden_page_stops_following_the_stream(page, live_server, admin, change_stream):
+    stub_notifications(page)
+    sign_in(page, live_server)
+    follows_the_stream(page)
+
+    page.evaluate("window.isPageHidden = true; document.dispatchEvent(new Event('visibilitychange'))")
+
+    assert page.evaluate("changeStream") is None
+
+
 def test_unchanged_refresh_leaves_the_page_alone_and_a_changed_one_updates_it(
     signed_in_page, live_server, add_collector_package
 ):
@@ -712,6 +930,7 @@ def test_refresh_after_a_failed_action_asks_for_everything(signed_in_page, live_
     assert "if-none-match" in refresh_packages(page).request.headers
     page.route("**/restart", lambda route: route.abort())
     page.click(f"#package-toggle-{package_id}")
+    page.click(f"#package-more-{package_id}")
     page.click(f"#package-restart-{package_id}")
     expect(toast(page, "Server not reachable")).to_be_visible()
 
@@ -747,6 +966,120 @@ def test_search_narrows_the_packages_and_stays_through_a_refresh(
 
     expect(banana).to_be_visible()
     expect(page.locator("#package-matches")).to_have_count(0)
+
+
+def test_key_a_opens_the_add_package_dialog_unless_a_field_has_the_focus(
+    signed_in_page, live_server
+):
+    page = signed_in_page
+    page.goto(f"{live_server}/collector")
+    search = page.locator("#package-search")
+    dialog = page.locator("#add-package")
+
+    search.press("a")
+    expect(search).to_have_value("a")
+    expect(dialog).not_to_have_attribute("open", "")
+
+    search.blur()
+    page.keyboard.press("Control+a")
+    expect(dialog).not_to_have_attribute("open", "")
+
+    page.keyboard.press("a")
+    expect(dialog).to_have_attribute("open", "")
+
+
+def test_key_slash_puts_the_focus_into_the_search_field(signed_in_page, live_server):
+    page = signed_in_page
+    page.goto(f"{live_server}/collector")
+
+    page.keyboard.press("/")
+
+    expect(page.locator("#package-search")).to_be_focused()
+    expect(page.locator("#package-search")).to_have_value("")
+
+
+def test_key_delete_deletes_the_selected_packages_after_asking(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    kept = add_collector_package("nova kept")
+    doomed = add_collector_package("nova doomed")
+    page.goto(f"{live_server}/collector")
+    questions = []
+
+    def confirm(dialog):
+        questions.append(dialog.message)
+        dialog.accept()
+
+    page.keyboard.press("Delete")
+    assert questions == []
+
+    page.check(f"input[name='selected'][value='{doomed}']")
+    page.locator("[data-open-dialog='add-package']").click()
+    page.locator("#add-package [data-close-dialog]").first.focus()
+    page.on("dialog", confirm)
+    page.keyboard.press("Delete")
+    assert questions == []
+
+    page.keyboard.press("Escape")
+    page.locator(f"input[name='selected'][value='{doomed}']").focus()
+    page.keyboard.press("Delete")
+
+    expect(page.locator(f"#package-{doomed}")).to_have_count(0)
+    expect(page.locator(f"#package-{kept}")).to_be_visible()
+    assert questions == ["Delete the selected packages?"]
+
+
+def test_key_delete_deletes_the_selected_links_of_an_open_package(
+    signed_in_page, live_server, add_collector_package
+):
+    page = signed_in_page
+    package_id = add_collector_package("nova links")
+    page.goto(f"{live_server}/collector")
+    page.click(f"#package-toggle-{package_id}")
+    links = page.locator(f"#package-{package_id} .link")
+    questions = []
+
+    def confirm(dialog):
+        questions.append(dialog.message)
+        dialog.accept()
+
+    page.on("dialog", confirm)
+    links.first.locator("input[name='selected_links']").check()
+    page.keyboard.press("Delete")
+
+    expect(links).to_have_count(2)
+    assert questions == ["Delete the selected links?"]
+
+
+def test_state_chip_narrows_the_packages_and_stays_through_a_refresh(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    add_collector_package("nova-waiting")
+    failed_package = add_collector_package("nova-failed")
+    link_id = pyload_core.api.get_package_data(failed_package).links[0].fid
+    pyfile = pyload_core.files.get_file(link_id)
+    pyfile.set_status("failed")
+    pyfile.release()
+    page.goto(f"{live_server}/collector")
+    waiting = page.locator(".package-name", has_text="nova-waiting")
+    failed = page.locator(".package-name", has_text="nova-failed")
+
+    page.locator(".chip", has_text="Failed").click()
+
+    expect(waiting).to_have_count(0)
+    expect(failed).to_be_visible()
+
+    refresh = refresh_packages(page)
+
+    assert "state=failed" in refresh.url
+    expect(waiting).to_have_count(0)
+    expect(page.locator("input[name='state'][value='failed']")).to_be_checked()
+
+    page.locator(".chip", has_text="All").click()
+
+    expect(waiting).to_be_visible()
 
 
 def test_search_keeps_the_typed_text_and_the_focus_while_the_list_updates(
@@ -994,8 +1327,8 @@ def test_download_limits_are_changed_from_the_status_bar(signed_in_page, pyload_
 
     expect(dialog).not_to_have_attribute("open", "")
     expect(toast(page, "Limits saved")).to_be_visible()
-    expect(page.locator("#limits-open")).to_contain_text("6 parallel downloads")
-    expect(page.locator("#limits-open")).to_contain_text("2 connections for one download")
+    expect(page.locator("#limits-open")).to_contain_text("6 downloads")
+    expect(page.locator("#limits-open")).to_contain_text("2 connections")
     assert pyload_core.config.get("download", "max_downloads") == 6
     assert pyload_core.config.get("download", "chunks") == 2
 
@@ -1026,6 +1359,37 @@ def add_package_in_the_dialog(page, name, link):
     dialog.locator("input[name='destination'][value='collector']").check()
     dialog.locator("#add-package-submit").click()
     expect(dialog).not_to_have_attribute("open", "")
+
+
+def test_only_the_new_links_are_added_after_the_question_about_known_ones(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    add_collector_package("nova-known")
+    page.goto(f"{live_server}/collector")
+    page.click("[data-open-dialog='add-package']")
+    dialog = page.locator("#add-package")
+    dialog.locator("#add-package-name").fill("nova fresh")
+    dialog.locator("#add-package-links").fill(
+        "http://localhost/nova-known-a.bin\nhttp://localhost/nova-fresh.bin"
+    )
+    dialog.locator("input[name='destination'][value='collector']").check()
+
+    dialog.locator("#add-package-submit").click()
+    expect(dialog.locator(".duplicate-link")).to_have_text(
+        ["http://localhost/nova-known-a.bin"]
+    )
+    dialog.locator("#add-package-new").click()
+
+    expect(dialog).not_to_have_attribute("open", "")
+    (package,) = (
+        package
+        for package in pyload_core.api.get_collector()
+        if package.name == "nova fresh"
+    )
+    links = pyload_core.api.get_package_data(package.pid).links
+    pyload_core.api.delete_packages([package.pid])
+    assert [link.url for link in links] == ["http://localhost/nova-fresh.bin"]
 
 
 def test_package_added_without_a_name_is_named_after_its_file(

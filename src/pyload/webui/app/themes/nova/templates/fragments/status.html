@@ -1,6 +1,7 @@
 <section id="status" class="status" aria-label="{{ _('Server status') }}"
+  {% if not status.active and not status.captcha %}data-idle{% endif %}
   hx-get="{{ url_for('fragments.status') }}"
-  hx-trigger="every 2s [document.visibilityState === 'visible' || document.documentElement.hasAttribute('data-watch-in-background')], statusChanged from:body"
+  hx-trigger="every 2s [(document.visibilityState === 'visible' || document.documentElement.hasAttribute('data-watch-in-background')) && isPollDue(this)], statusChanged from:body"
   hx-target="this"
   hx-swap="morph:outerHTML">
 
@@ -38,15 +39,19 @@
   </span>
   <span class="status-item">
     <span class="status-label">{{ _('Queue:') }}</span>
-    <b title="{{ _('Active') }}">{{ status.active }}</b><span class="visually-hidden"> {{ _('Active') }}</span> /
-    <b title="{{ _('Queued') }}">{{ status.queue }}</b><span class="visually-hidden"> {{ _('Queued') }}</span> /
-    <b title="{{ _('Total') }}">{{ status.total }}</b><span class="visually-hidden"> {{ _('Total') }}</span>
+    <span><b>{{ status.active }}</b> <span class="status-label">{{ _('active') }}</span> &middot;</span>
+    <span><b>{{ status.queue }}</b> <span class="status-label">{{ _('queued') }}</span> &middot;</span>
+    <span><b>{{ status.total }}</b> <span class="status-label">{{ _('total') }}</span></span>
   </span>
   {% set limits = download_limits() %}
   {% set limit_values %}
     <span class="status-label">{{ _('Limits:') }}</span>
-    <b title="{{ _('Maximum parallel downloads') }}">{{ limits.max_downloads }}</b><span class="visually-hidden"> {{ _('parallel downloads') }}</span> /
-    <b title="{{ _('Maximum connections for one download') }}">{{ _('no limit') if limits.chunks == -1 else limits.chunks }}</b><span class="visually-hidden"> {{ _('connections for one download') }}</span>
+    <span><b title="{{ _('Maximum parallel downloads') }}">{{ limits.max_downloads }}</b> <span class="status-label">{{ ngettext('download', 'downloads', limits.max_downloads) }}</span> &middot;</span>
+    {% if limits.chunks == -1 %}
+    <span><b title="{{ _('Maximum connections for one download') }}">{{ _('no limit') }}</b> <span class="status-label">{{ _('on connections') }}</span></span>
+    {% else %}
+    <span><b title="{{ _('Maximum connections for one download') }}">{{ limits.chunks }}</b> <span class="status-label">{{ ngettext('connection', 'connections', limits.chunks) }}</span></span>
+    {% endif %}
   {% endset %}
   {% if perms.SETTINGS %}
   <button type="button" id="limits-open" class="status-item status-toggle"

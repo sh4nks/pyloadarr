@@ -133,3 +133,17 @@ document.body.addEventListener("dragend", (event) => {
     htmx.ajax("POST", item.dataset.orderUrl, { source: item, values: { position } });
   }
 });
+
+SHORTCUTS["/"] = () => document.getElementById("package-search").focus();
+
+SHORTCUTS.Delete = () => {
+  if (document.querySelector("input[name='selected']:checked")) {
+    document.getElementById("bulk-delete")?.click();
+    return;
+  }
+  document
+    .querySelector(`${LINK_CHECKBOX}:checked`)
+    ?.closest(".package")
+    .querySelector("[id^='links-delete-']")
+    ?.click();
+};

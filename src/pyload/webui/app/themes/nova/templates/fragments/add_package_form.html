@@ -10,6 +10,16 @@
   {% for error in errors %}
   <p class="notice notice-error" role="alert">{{ error }}</p>
   {% endfor %}
+  {% if duplicates %}
+  <div id="add-package-duplicates" class="notice notice-attention" role="alert">
+    <p>{{ ngettext('%(num)d link is already there:', '%(num)d links are already there:', duplicates|length) }}</p>
+    <ul class="duplicate-links">
+      {% for link, place in duplicates %}
+      <li><span class="duplicate-link">{{ link }}</span> <span class="hint">{{ place }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
 
   <label for="add-package-name">{{ _('Name') }}</label>
   <input type="text" id="add-package-name" name="name" value="{{ values.get('name', '') }}" autocomplete="off">
@@ -32,6 +42,15 @@
 
   <div class="dialog-actions">
     <button type="button" class="button" data-close-dialog>{{ _('Cancel') }}</button>
+    {% if duplicates %}
+    {% if has_new_content %}
+    <button type="submit" id="add-package-new" class="button button-primary"
+      name="duplicates" value="skip">{{ _('Add new links only') }}</button>
+    {% endif %}
+    <button type="submit" id="add-package-all" class="button{% if not has_new_content %} button-primary{% endif %}"
+      name="duplicates" value="add">{{ _('Add all links') }}</button>
+    {% else %}
     <button type="submit" id="add-package-submit" class="button button-primary">{{ _('Add Package') }}</button>
+    {% endif %}
   </div>
 </form>

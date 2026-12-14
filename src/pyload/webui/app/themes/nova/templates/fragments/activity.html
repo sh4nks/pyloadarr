@@ -1,0 +1,40 @@
+{% set kinds = {
+  'finished': (_('Finished'), 'ok'),
+  'failed': (_('Failed'), 'danger'),
+  'extracted': (_('Extracted'), 'ok'),
+  'extract_failed': (_('Extraction failed'), 'danger'),
+  'moved': (_('Moved to library'), 'ok'),
+  'not_moved': (_('Not moved to library'), 'danger'),
+} %}
+
+{% if activity is not none %}
+<section id="activity" class="activity" aria-labelledby="activity-title"
+  hx-get="{{ url_for('fragments.activity') }}"
+  hx-trigger="every 10s [document.visibilityState === 'visible'], packagesChanged from:body"
+  hx-target="this"
+  hx-swap="morph:outerHTML">
+  <h2 id="activity-title" class="section-title">{{ _('Recent activity') }}</h2>
+  {% if activity %}
+  <ol class="card activity-list">
+    {% for entry in activity %}
+    {% set label, tone = kinds[entry.kind] %}
+    <li class="activity-entry">
+      <time datetime="{{ entry.time.isoformat(timespec='seconds') }}" data-local-time>{{ entry.time.strftime('%Y-%m-%d %H:%M') }} UTC</time>
+      <span class="badge badge-{{ tone }}">{{ label }}</span>
+      <span class="activity-name">{{ entry.name }}</span>
+      {% if entry.count > 1 %}
+      {% if entry.kind == 'failed' %}
+      <span class="activity-detail">{{ ngettext('%(num)d link', '%(num)d links', entry.count) }}</span>
+      {% elif entry.kind == 'moved' %}
+      <span class="activity-detail">{{ ngettext('%(num)d file', '%(num)d files', entry.count) }}</span>
+      {% endif %}
+      {% endif %}
+      {% if entry.detail %}<span class="activity-detail">{{ entry.detail }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">{{ _('Nothing has happened yet') }}</p>
+  {% endif %}
+</section>
+{% endif %}

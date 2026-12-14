@@ -18,6 +18,7 @@
   hx-trigger="every 10s [document.visibilityState === 'visible'], packagesChanged from:body"
   hx-target="this"
   hx-swap="morph:outerHTML">
+  <div class="tiles">
   {{ tile(_('Queue'), overview.queue, url_for('app.queue'), with_progress=true) }}
   {{ tile(_('Packages'), overview.collector, url_for('app.collector')) }}
   {% if overview.free_space is not none %}
@@ -28,5 +29,16 @@
     <a class="tile-detail" href="{{ url_for('app.files') }}">{{ _('Downloaded files') }}</a>
     {% endif %}
   </div>
+  {% endif %}
+  </div>
+  {% if overview.failed.queue or overview.failed.collector %}
+  <ul id="attention" class="attention" aria-label="{{ _('Needs attention') }}">
+    {% if overview.failed.queue %}
+    <li><a href="{{ url_for('app.queue', state='failed') }}">{{ ngettext('%(num)d package in the queue has failed or offline links', '%(num)d packages in the queue have failed or offline links', overview.failed.queue) }}</a></li>
+    {% endif %}
+    {% if overview.failed.collector %}
+    <li><a href="{{ url_for('app.collector', state='failed') }}">{{ ngettext('%(num)d collected package has failed or offline links', '%(num)d collected packages have failed or offline links', overview.failed.collector) }}</a></li>
+    {% endif %}
+  </ul>
   {% endif %}
 </section>

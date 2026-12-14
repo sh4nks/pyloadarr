@@ -28,7 +28,7 @@ from ..helpers import (
     render_template,
     static_file_url,
 )
-from .fragments_blueprint import overview
+from .fragments_blueprint import overview, packages_context, recent_activity
 from .settings_fragments_blueprint import password_errors
 
 PASSWORD_SETUP_USER = "password_setup_user"
@@ -53,6 +53,17 @@ def robots() -> ResponseReturnValue:
 @bp.route("/manifest.json", endpoint="manifest")
 def manifest() -> ResponseReturnValue:
     return flask.Response(render_template("manifest.json"), mimetype="application/manifest+json")
+
+
+@bp.route("/sw.js", endpoint="service_worker")
+def service_worker() -> ResponseReturnValue:
+    script = render_template("sw.js", version=api.get_server_version())
+    return flask.Response(script, mimetype="text/javascript")
+
+
+@bp.route("/offline", endpoint="offline")
+def offline() -> ResponseReturnValue:
+    return render_template("offline.html")
 
 
 def is_default_login(user: str, password: str) -> bool:
@@ -144,26 +155,23 @@ def logout() -> ResponseReturnValue:
 @login_required("LIST")
 def dashboard() -> ResponseReturnValue:
     return render_template(
-        "dashboard.html", downloads=api.status_downloads(), overview=overview()
+        "dashboard.html",
+        downloads=api.status_downloads(),
+        overview=overview(),
+        activity=recent_activity(),
     )
 
 
 @bp.route("/queue", endpoint="queue")
 @login_required("LIST")
 def queue() -> ResponseReturnValue:
-    queue = api.get_queue()
-    queue.sort(key=lambda x: x.order)
-
-    return render_template("packages.html", content=queue, target=1)
+    return render_template("packages.html", **packages_context("queue"))
 
 
 @bp.route("/collector", endpoint="collector")
 @login_required("LIST")
 def collector() -> ResponseReturnValue:
-    queue = api.get_collector()
-    queue.sort(key=lambda x: x.order)
-
-    return render_template("packages.html", content=queue, target=0)
+    return render_template("packages.html", **packages_context("collector"))
 
 
 @bp.route("/files", endpoint="files")

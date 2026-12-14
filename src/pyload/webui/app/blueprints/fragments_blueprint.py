@@ -1,7 +1,12 @@
+import datetime
+import json
 import os
 import secrets
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence, Set
+import uuid
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from logging import getLogger
 from operator import attrgetter
 from typing import Any, NamedTuple
@@ -15,10 +20,15 @@ from werkzeug.utils import secure_filename
 
 from pyload import APPID
 from pyload.core.api import Api
-from pyload.core.datatypes.data import CaptchaTask, FileData, PackageData
-from pyload.core.datatypes.enums import Destination
+from pyload.core.datatypes.data import (
+    CaptchaTask,
+    DownloadInfo,
+    FileData,
+    PackageData,
+)
+from pyload.core.datatypes.enums import Destination, DownloadStatus
 from pyload.core.datatypes.exceptions import PackageDoesNotExists
-from pyload.core.utils import fs
+from pyload.core.utils import format, fs
 from pyload.core.utils.web import parse
 
 from .. import file_browser, package_names
@@ -124,6 +134,70 @@ def downloads() -> ResponseReturnValue:
     return not_modified_or(render_downloads())
 
 
+#: cheroot keeps one of its ten worker threads busy for every open stream
+MAX_CHANGE_STREAMS = 4
+CHANGE_CHECK_SECONDS = 2.0
+
+free_change_streams = threading.BoundedSemaphore(MAX_CHANGE_STREAMS)
+
+
+def change_events(versions: Mapping[str, Callable[[], object]]) -> Iterator[str]:
+    """
+    Server-sent events that name what changed since the last look, all of it at the
+    start. A comment line in between shows whether the browser still listens.
+    """
+    shown: dict[str, object] = {}
+    while not api.pyload.exiting:
+        changed = []
+        for name, version_of in versions.items():
+            version = version_of()
+            if name not in shown or shown[name] != version:
+                shown[name] = version
+                changed.append(name)
+        yield "".join(f"event: {name}\ndata:\n\n" for name in changed) or ":\n\n"
+        time.sleep(CHANGE_CHECK_SECONDS)
+
+
+@bp.route("/events", endpoint="events")
+@fragment("LIST")
+def events() -> ResponseReturnValue:
+    if not free_change_streams.acquire(blocking=False):
+        #: tells the browser not to ask again, the page goes on polling
+        return "", 204
+
+    event_manager = api.pyload.event_manager
+    listener = uuid.uuid4().hex
+    package_events = 0
+
+    def package_events_so_far() -> int:
+        nonlocal package_events
+        package_events += len(event_manager.get_events(listener))
+        return package_events
+
+    def forget_listener() -> None:
+        #: the core collects events for every listener it knows
+        with event_manager.lock:
+            event_manager.clients[:] = [
+                client for client in event_manager.clients if client.uuid != listener
+            ]
+
+    stream = change_events(
+        {
+            "statusChanged": lambda: render_template("fragments/status.html"),
+            "downloadsChanged": render_downloads,
+            "packagesChanged": package_events_so_far,
+        }
+    )
+    response = flask.Response(
+        flask.stream_with_context(stream), mimetype="text/event-stream"
+    )
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    response.call_on_close(forget_listener)
+    response.call_on_close(free_change_streams.release)
+    return response
+
+
 class PackageTotals(NamedTuple):
     packages: int
     links: int
@@ -143,10 +217,23 @@ def totals_of(packages: Sequence[PackageData]) -> PackageTotals:
 
 
 def overview() -> dict[str, Any]:
+    queue, collector = api.get_queue(), api.get_collector()
+    status_counts = link_status_counts()
+
+    def with_failed_links(packages: Sequence[PackageData]) -> int:
+        return sum(
+            PACKAGE_STATES["failed"](status_counts[package.pid].keys())
+            for package in packages
+        )
+
     return {
-        "queue": totals_of(api.get_queue()),
-        "collector": totals_of(api.get_collector()),
+        "queue": totals_of(queue),
+        "collector": totals_of(collector),
         "free_space": api.free_space() if current_user.can("STATUS") else None,
+        "failed": {
+            "queue": with_failed_links(queue),
+            "collector": with_failed_links(collector),
+        },
     }
 
 
@@ -155,6 +242,24 @@ def overview() -> dict[str, Any]:
 def overview_fragment() -> ResponseReturnValue:
     return not_modified_or(
         render_template("fragments/overview.html", overview=overview())
+    )
+
+
+def recent_activity() -> list[dict[str, Any]] | None:
+    if not api.has_service("ActivityLog", "recent"):
+        return None
+
+    return [
+        entry | {"time": datetime.datetime.fromtimestamp(entry["time"], datetime.UTC)}
+        for entry in json.loads(api.service_call("ActivityLog.recent", []))
+    ]
+
+
+@bp.route("/activity", endpoint="activity")
+@fragment("LIST")
+def activity() -> ResponseReturnValue:
+    return not_modified_or(
+        render_template("fragments/activity.html", activity=recent_activity())
     )
 
 
@@ -193,10 +298,36 @@ def can_be_stored(link: str) -> bool:
     return True
 
 
-def checked_file_name(link: str) -> str:
-    #: The package gets the link a base64 encoded one stands for
+def links_of(line: str) -> list[str]:
+    #: The package gets the links a base64 encoded text stands for
     if api.has_service("Base64Links", "decode"):
-        link = api.service_call("Base64Links.decode", [link])
+        return api.service_call("Base64Links.decode", [line]).splitlines()
+    return [line]
+
+
+def duplicate_links(lines: list[str]) -> dict[int, tuple[str, str]]:
+    """
+    Maps the position of each line whose links are in a list already, or in a line
+    before it, to the first of its links and to where that link is.
+    """
+    links = [links_of(line) for line in lines]
+    places = {
+        url: "{}: {}".format(_("Queue") if queue else _("Packages"), name)
+        for url, name, queue in api.pyload.db.get_packages_of_links(
+            [url for urls in links for url in urls]
+        )
+    }
+    duplicates = {}
+    for position, urls in enumerate(links):
+        if all(url in places for url in urls):
+            duplicates[position] = (urls[0], places[urls[0]])
+        places.update(dict.fromkeys(urls, _("Twice in these links")))
+
+    return duplicates
+
+
+def checked_file_name(link: str) -> str:
+    link = links_of(link)[0]
 
     #: The check would decrypt a container, which the queue does again
     if api.check_urls([link]).keys() & api.pyload.plugin_manager.container_plugins:
@@ -235,16 +366,38 @@ def add_package() -> ResponseReturnValue:
     ]
     if not links and not container_name:
         errors.append(_("Add at least one link or a container file."))
-    elif not errors and not name and not container_name:
-        name = package_names.name_for(checked_file_name(links[0])) or ""
-        if not name:
-            errors.append(
-                _("Enter a package name. The first link does not say how its file is called.")
-            )
     if errors:
         return render_template(
             "fragments/add_package_form.html", errors=errors, values=form
         )
+
+    duplicates = duplicate_links(links)
+    new_links = [
+        link for position, link in enumerate(links) if position not in duplicates
+    ]
+    has_new_content = bool(new_links or container_name)
+    decision = form.get("duplicates")
+
+    def form_again(*errors: str) -> str:
+        return render_template(
+            "fragments/add_package_form.html",
+            errors=errors,
+            values=form,
+            duplicates=list(duplicates.values()),
+            has_new_content=has_new_content,
+        )
+
+    if duplicates and decision != "add" and not (decision == "skip" and has_new_content):
+        return form_again()
+    if decision == "skip":
+        links = new_links
+
+    if not name and not container_name:
+        name = package_names.name_for(checked_file_name(links[0])) or ""
+        if not name:
+            return form_again(
+                _("Enter a package name. The first link does not say how its file is called.")
+            )
 
     if container and container_name:
         name = name or container_name
@@ -325,6 +478,18 @@ def delete_packages(api: Api, package_ids: list[int], destination: str) -> None:
     api.delete_packages(package_ids)
 
 
+def delete_offline_links(api: Api, destination: str) -> None:
+    load = api.get_queue_data if destination == "queue" else api.get_collector_data
+    api.delete_files(
+        [
+            link.fid
+            for package in load()
+            for link in package.links or []
+            if link.status == DownloadStatus.OFFLINE
+        ]
+    )
+
+
 def delete_links(api: Api, file_ids: list[int]) -> None:
     api.stop_downloads(file_ids)
     api.delete_files(file_ids)
@@ -332,10 +497,17 @@ def delete_links(api: Api, file_ids: list[int]) -> None:
 
 LIST_ACTIONS = {
     "delete-finished": Action(
-        "DELETE", lambda api: api.delete_finished(), _l("Finished links removed")
+        "DELETE",
+        lambda api, destination: api.delete_finished(),
+        _l("Finished links removed"),
     ),
     "restart-failed": Action(
-        "MODIFY", lambda api: api.restart_failed(), _l("Failed links restarted")
+        "MODIFY",
+        lambda api, destination: api.restart_failed(),
+        _l("Failed links restarted"),
+    ),
+    "delete-offline": Action(
+        "DELETE", delete_offline_links, _l("Offline links deleted")
     ),
 }
 
@@ -374,6 +546,9 @@ LINK_ACTIONS = {
     "skip": Action(
         "MODIFY", lambda api, file_ids: api.skip_files(file_ids), _l("Skipped")
     ),
+    "unskip": Action(
+        "MODIFY", lambda api, file_ids: api.unskip_files(file_ids), _l("Unskipped")
+    ),
     "restart": Action(
         "MODIFY", lambda api, file_ids: api.restart_files(file_ids), _l("Restarted")
     ),
@@ -411,15 +586,132 @@ def matches(package: PackageData, search: str) -> bool:
     return needle in package.name.casefold() or needle in package.folder.casefold()
 
 
-def render_packages(
+IN_WORK = (
+    DownloadStatus.DOWNLOADING,
+    DownloadStatus.WAITING,
+    DownloadStatus.STARTING,
+    DownloadStatus.DECRYPTING,
+    DownloadStatus.PROCESSING,
+)
+FAILED = (
+    DownloadStatus.FAILED,
+    DownloadStatus.ABORTED,
+    DownloadStatus.OFFLINE,
+    DownloadStatus.TEMPOFFLINE,
+)
+DONE = {DownloadStatus.FINISHED, DownloadStatus.SKIPPED}
+
+PACKAGE_STATES: dict[str, Callable[[Set[int]], bool]] = {
+    "active": lambda statuses: not statuses.isdisjoint(IN_WORK),
+    "failed": lambda statuses: not statuses.isdisjoint(FAILED),
+    "finished": lambda statuses: bool(statuses) and statuses <= DONE,
+}
+
+
+def requested_state() -> str:
+    state = flask.request.values.get("state", "")
+    return state if state in PACKAGE_STATES else ""
+
+
+def link_status_counts() -> defaultdict[int, dict[int, int]]:
+    counts: defaultdict[int, dict[int, int]] = defaultdict(dict)
+    for package_id, status, count in api.pyload.db.get_link_status_counts():
+        counts[package_id][status] = count
+    return counts
+
+
+def state_chips(counts: Mapping[int, int]) -> list[tuple[int, int]]:
+    shown: tuple[int, ...] = IN_WORK + FAILED
+    if counts.keys() <= DONE:
+        shown += (DownloadStatus.FINISHED,)
+    return [(status, counts[status]) for status in shown if status in counts]
+
+
+class PackageProgress(NamedTuple):
+    size_done: int
+    size_total: int
+    speed: int
+    time_left: str
+    value: float
+    maximum: float
+
+
+def package_progress(
+    package: PackageData, downloads: Sequence[DownloadInfo], unsized_links: Set[int]
+) -> PackageProgress:
+    """
+    Counts bytes when every open link has a size and links otherwise: the sizes
+    known so far would be loaded long before the package is done. The total size
+    is 0 then.
+    """
+    loading = [
+        download
+        for download in downloads
+        if download.status == DownloadStatus.DOWNLOADING
+    ]
+    size_done = (package.sizedone or 0) + sum(
+        download.size * download.percent // 100 for download in loading
+    )
+    size_total = (package.sizetotal or 0) + sum(
+        download.size for download in loading if download.fid in unsized_links
+    )
+    speed = sum(download.speed for download in loading)
+
+    sized_while_loading = {download.fid for download in loading if download.size}
+    if size_total and unsized_links <= sized_while_loading:
+        time_left = (
+            format.time((size_total - size_done) // speed, literally=False)
+            if speed
+            else ""
+        )
+        return PackageProgress(
+            size_done, size_total, speed, time_left, size_done, size_total
+        )
+
+    links_done = (package.linksdone or 0) + sum(
+        download.percent for download in loading
+    ) / 100
+    return PackageProgress(
+        size_done, 0, speed, "", links_done, package.linkstotal or 0
+    )
+
+
+def packages_progress(
+    packages: Sequence[PackageData], downloads: Sequence[DownloadInfo]
+) -> dict[int, PackageProgress]:
+    unsized_links: defaultdict[int, set[int]] = defaultdict(set)
+    for package_id, link_id in api.pyload.db.get_unsized_links():
+        unsized_links[package_id].add(link_id)
+
+    return {
+        package.pid: package_progress(
+            package,
+            [download for download in downloads if download.package_id == package.pid],
+            unsized_links[package.pid],
+        )
+        for package in packages
+    }
+
+
+def packages_context(
     destination: str,
     keep_selection: bool = True,
     deselected_links: Set[int] = frozenset(),
-) -> str:
+) -> dict[str, Any]:
     load = api.get_queue if destination == "queue" else api.get_collector
     all_packages = sorted(load(), key=attrgetter("order"))
     search = requested_search()
-    packages = [package for package in all_packages if matches(package, search)]
+    state = requested_state()
+    status_counts = link_status_counts()
+
+    def is_in(state: str, package: PackageData) -> bool:
+        return PACKAGE_STATES[state](status_counts[package.pid].keys())
+
+    packages = [
+        package
+        for package in all_packages
+        if matches(package, search) and (not state or is_in(state, package))
+    ]
     package_ids = {package.pid for package in packages}
 
     expanded = requested_ids("expanded") ^ requested_ids("toggle")
@@ -429,17 +721,44 @@ def render_packages(
     }
     selected = requested_ids("selected") & package_ids if keep_selection else set()
     ids_out_of_sight = {package.pid for package in all_packages} - package_ids
+    downloads = api.status_downloads()
 
+    return {
+        "packages": packages,
+        "package_count": len(all_packages),
+        "search": search,
+        "state": state,
+        "state_counts": {
+            name: sum(is_in(name, package) for package in all_packages)
+            for name in PACKAGE_STATES
+        },
+        "offline_links": sum(
+            status_counts[package.pid].get(DownloadStatus.OFFLINE, 0)
+            for package in all_packages
+        ),
+        "destination": destination,
+        "links": links,
+        "progress": packages_progress(packages, downloads),
+        "chips": {
+            package.pid: state_chips(status_counts[package.pid])
+            for package in packages
+        },
+        "status_names": api.pyload.files.status_msg,
+        "downloads": {download.fid: download for download in downloads},
+        "selected": selected,
+        "selected_links": requested_ids("selected_links") - deselected_links,
+        "expanded_out_of_sight": sorted(expanded & ids_out_of_sight),
+    }
+
+
+def render_packages(
+    destination: str,
+    keep_selection: bool = True,
+    deselected_links: Set[int] = frozenset(),
+) -> str:
     return render_template(
         "fragments/packages.html",
-        packages=packages,
-        package_count=len(all_packages),
-        search=search,
-        destination=destination,
-        links=links,
-        selected=selected,
-        selected_links=requested_ids("selected_links") - deselected_links,
-        expanded_out_of_sight=sorted(expanded & ids_out_of_sight),
+        **packages_context(destination, keep_selection, deselected_links),
     )
 
 
@@ -469,7 +788,8 @@ def packages(destination: str) -> ResponseReturnValue:
 @fragment("LIST")
 def packages_action(destination: str, action: str) -> ResponseReturnValue:
     if action in LIST_ACTIONS:
-        return packages_response(destination, perform(LIST_ACTIONS, action))
+        message = perform(LIST_ACTIONS, action, destination)
+        return packages_response(destination, message)
 
     package_ids = sorted(requested_ids("selected"))
     if not package_ids:

@@ -300,6 +300,7 @@ def signed_in_client(app):
 def list_only_client(app, pyload_core):
     username = "nova_list_only"
     password = "nova_list_only_password"
+    app.config.update({"WTF_CSRF_ENABLED": False})
     with app.app_context():
         pyload_core.api.add_user(username, password)
         pyload_core.api.set_user_permission(username, LIST_PERMISSION, USER_ROLE)

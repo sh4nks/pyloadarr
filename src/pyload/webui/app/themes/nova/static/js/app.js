@@ -78,6 +78,60 @@ document.body.addEventListener("htmx:afterSwap", (event) => {
   }
 });
 
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register(document.body.dataset.serviceWorkerUrl);
+}
+
+const CHANGE_EVENTS = ["statusChanged", "downloadsChanged", "packagesChanged"];
+
+let changeStream = null;
+const changesDuringDrag = new Set();
+
+function announceChange(name) {
+  if (document.body.classList.contains("is-dragging")) {
+    changesDuringDrag.add(name);
+  } else {
+    htmx.trigger(document.body, name);
+  }
+}
+
+document.body.addEventListener("dragend", () => {
+  setTimeout(() => {
+    const names = [...changesDuringDrag];
+    changesDuringDrag.clear();
+    names.forEach(announceChange);
+  });
+});
+
+function followChanges() {
+  const url = document.body.dataset.eventsUrl;
+  changeStream?.close();
+  changeStream = url && document.visibilityState === "visible" ? new EventSource(url) : null;
+  CHANGE_EVENTS.forEach((name) => {
+    changeStream?.addEventListener(name, () => announceChange(name));
+  });
+}
+
+document.addEventListener("visibilitychange", followChanges);
+followChanges();
+
+const IDLE_POLL_MS = 10000;
+
+const lastPolls = new WeakMap();
+
+function isPollDue(element) {
+  if (changeStream?.readyState === EventSource.OPEN) {
+    return false;
+  }
+
+  const isIdle = document.getElementById("status")?.hasAttribute("data-idle");
+  if (isIdle && Date.now() - (lastPolls.get(element) ?? 0) < IDLE_POLL_MS) {
+    return false;
+  }
+  lastPolls.set(element, Date.now());
+  return true;
+}
+
 const focusBeforeRequest = new WeakMap();
 
 document.body.addEventListener("htmx:beforeRequest", (event) => {
@@ -135,6 +189,24 @@ document.body.addEventListener("click", (event) => {
   if (closer) {
     closer.closest("dialog").close();
   }
+});
+
+const SHORTCUTS = {
+  a: () => document.querySelector("[data-open-dialog='add-package']")?.click(),
+};
+
+function isTextEntry(element) {
+  return element.matches("input:not([type='checkbox'], [type='radio']), textarea, select");
+}
+
+document.addEventListener("keydown", (event) => {
+  const run = SHORTCUTS[event.key];
+  const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+  if (!run || hasModifier || isTextEntry(event.target) || document.querySelector("dialog[open]")) {
+    return;
+  }
+  event.preventDefault();
+  run();
 });
 
 document.body.addEventListener("openDialog", (event) => {
