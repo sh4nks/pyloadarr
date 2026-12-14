@@ -6,7 +6,7 @@ permissions:
 on:
   workflow_run:
     workflows: [Lint & Test]
-    branches: [main]
+    branches: [main, pyloadarr]
     types: [completed]
   workflow_dispatch:
 
