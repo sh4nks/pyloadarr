@@ -8,7 +8,7 @@ from ..base.addon import BaseAddon, expose
 class ActivityLog(BaseAddon):
     __name__ = "ActivityLog"
     __type__ = "addon"
-    __version__ = "0.01"
+    __version__ = "0.02"
     __status__ = "testing"
 
     __config__ = [
@@ -53,6 +53,7 @@ class ActivityLog(BaseAddon):
                 entry["details"] = [*entry["details"], detail]
             entry |= {
                 "time": int(time.time()),
+                "package": pypack.id,
                 "detail": detail,
                 "count": entry["count"] + count,
             }

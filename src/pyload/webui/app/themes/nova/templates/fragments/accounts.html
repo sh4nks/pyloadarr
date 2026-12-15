@@ -1,7 +1,7 @@
 <form id="accounts-form" autocomplete="off"
   hx-post="{{ url_for('settings_fragments.update_accounts') }}"
   hx-target="#accounts" hx-swap="morph:innerHTML"
-  hx-disabled-elt="find button[type='submit']">
+  hx-disabled-elt="find button[type='submit']" hx-disinherit="hx-disabled-elt">
   <div class="toolbar">
     <button type="button" id="account-add" class="button button-small button-primary"
       hx-get="{{ url_for('settings_fragments.new_account') }}"

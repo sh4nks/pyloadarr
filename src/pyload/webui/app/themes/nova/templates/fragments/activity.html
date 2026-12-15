@@ -21,7 +21,11 @@
     <li class="activity-entry">
       <time datetime="{{ entry.time.isoformat(timespec='seconds') }}" data-local-time>{{ entry.time.strftime('%Y-%m-%d %H:%M') }} UTC</time>
       <span class="badge badge-{{ tone }}">{{ label }}</span>
+      {% if entry.package %}
+      <a class="activity-name" href="{{ url_for('app.queue' if entry.package.queue else 'app.collector', expanded=entry.package.id) }}#package-{{ entry.package.id }}">{{ entry.name }}</a>
+      {% else %}
       <span class="activity-name">{{ entry.name }}</span>
+      {% endif %}
       {% if entry.count > 1 %}
       {% if entry.kind == 'failed' %}
       <span class="activity-detail">{{ ngettext('%(num)d link', '%(num)d links', entry.count) }}</span>

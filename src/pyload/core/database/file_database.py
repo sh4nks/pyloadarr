@@ -539,6 +539,19 @@ class FileDatabaseMethods:
         return self.c.fetchall()
 
     @style.queue
+    def get_waiting_sizes(self):
+        """
+        return (bytes, number of links without a size) of the links in the queue
+        that wait for their download.
+        """
+        self.c.execute(
+            "SELECT COALESCE(SUM(l.size), 0), COUNT(CASE WHEN l.size=0 THEN 1 END) "
+            "FROM links AS l INNER JOIN packages AS p ON l.package=p.id "
+            "WHERE p.queue=1 AND l.status IN (2,3,14)"
+        )
+        return self.c.fetchone()
+
+    @style.queue
     def get_link_status_counts(self):
         """
         return (package id, status, number of links) for every status the links

@@ -51,12 +51,20 @@
       <button type="button" class="button button-small button-primary" data-open-dialog="add-package"
         title="{{ _('Shortcut: A') }}" aria-keyshortcuts="a">{{ _('Add Package') }}</button>
       {% endif %}
-      {{ nav_link('app.account', user.name) }}
-      {{ nav_link('app.info', _('Info')) }}
-      <form class="logout-form" method="post" action="{{ url_for('app.logout') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button type="submit">{{ _('Logout') }}</button>
-      </form>
+      <button type="button" id="user-menu-open" class="button button-small user-menu-button"
+        popovertarget="user-menu" aria-label="{{ _('Menu') }}">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <div id="user-menu" class="menu user-menu" popover>
+        {{ nav_link('app.account', user.name) }}
+        {{ nav_link('app.info', _('Info')) }}
+        <form class="logout-form" method="post" action="{{ url_for('app.logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit">{{ _('Logout') }}</button>
+        </form>
+      </div>
     </nav>
     {% endif %}
   </header>

@@ -26,6 +26,7 @@ from pyload.core.datatypes.data import (
     DownloadInfo,
     FileData,
     PackageData,
+    ServerStatus,
 )
 from pyload.core.datatypes.enums import Destination, DownloadStatus
 from pyload.core.datatypes.exceptions import PackageDoesNotExists
@@ -228,9 +229,76 @@ def totals_of(packages: Sequence[PackageData]) -> PackageTotals:
     )
 
 
+class TimeLeft(NamedTuple):
+    time: str
+    is_minimum: bool
+
+
+def queue_time_left(status: ServerStatus) -> TimeLeft | None:
+    """
+    How long the queue takes at the speed it has now: a minimum while a link has no
+    size yet, and the running downloads alone while no other download starts.
+    """
+    if not status.speed:
+        return None
+
+    loading = [
+        download
+        for download in api.status_downloads()
+        if download.status
+        in (DownloadStatus.DOWNLOADING, DownloadStatus.WAITING, DownloadStatus.STARTING)
+    ]
+    waiting_bytes, waiting_unsized = (
+        api.pyload.db.get_waiting_sizes() if status.download else (0, 0)
+    )
+    bytes_left = waiting_bytes + sum(download.bleft for download in loading)
+    return TimeLeft(
+        format.time(bytes_left // status.speed, literally=False),
+        bool(waiting_unsized) or not all(download.size for download in loading),
+    )
+
+
+def speed_history(speed_now: int) -> dict[str, Any] | None:
+    if not api.has_service("SpeedHistory", "recent"):
+        return None
+
+    history = json.loads(api.service_call("SpeedHistory.recent", []))
+    #: The line ends at the speed the tile names, the latest kept one is older
+    speeds = [*history["speeds"], speed_now]
+    peak = max(speeds)
+    return {
+        "minutes": len(speeds) * history["interval"] // 60,
+        "peak": peak,
+        "last_x": len(speeds) - 1,
+        #: The y axis of SVG points down, 100 is the bottom of the drawing
+        "points": " ".join(
+            f"{x},{100 - round(100 * speed / (peak or 1))}"
+            for x, speed in enumerate(speeds)
+        ),
+    }
+
+
+def account_warnings() -> dict[str, int]:
+    #: Asking the API would wait for a login that is under way, and tell every
+    #: listener that the accounts changed
+    accounts = [
+        account
+        for accounts in list(api.pyload.account_manager.accounts.values())
+        for account in list(accounts.values())
+    ]
+    now = time.time()
+    valid_until = [account.get("validuntil") or -1 for account in accounts]
+    return {
+        "invalid": sum(account["valid"] is False for account in accounts),
+        "expired": sum(0 < until < now for until in valid_until),
+        "expiring": sum(now <= until < now + 7 * 24 * 3600 for until in valid_until),
+    }
+
+
 def overview() -> dict[str, Any]:
     queue, collector = api.get_queue(), api.get_collector()
     status_counts = link_status_counts()
+    status = api.status_server()
 
     def in_state(state: str, packages: Sequence[PackageData]) -> int:
         return sum(
@@ -241,12 +309,19 @@ def overview() -> dict[str, Any]:
     return {
         "queue": totals_of(queue),
         "collector": totals_of(collector),
+        "speed": status.speed,
+        "time_left": queue_time_left(status),
+        "speed_history": speed_history(status.speed),
         "free_space": api.free_space() if current_user.can("STATUS") else None,
         "failed": {
             "queue": in_state("failed", queue),
             "collector": in_state("failed", collector),
         },
         "stopped": in_state("stopped", queue),
+        #: The lines lead to the accounts, which are a tab of the settings
+        "accounts": account_warnings()
+        if current_user.can("SETTINGS") and current_user.can("ACCOUNTS")
+        else {},
     }
 
 
@@ -262,9 +337,18 @@ def recent_activity() -> list[dict[str, Any]] | None:
     if not api.has_service("ActivityLog", "recent"):
         return None
 
+    entries = json.loads(api.service_call("ActivityLog.recent", []))
+    #: An entry is kept longer than its package, and an older one has no package
+    packages = api.pyload.files.get_packages(
+        [entry["package"] for entry in entries if "package" in entry]
+    )
     return [
-        entry | {"time": datetime.datetime.fromtimestamp(entry["time"], datetime.UTC)}
-        for entry in json.loads(api.service_call("ActivityLog.recent", []))
+        entry
+        | {
+            "time": datetime.datetime.fromtimestamp(entry["time"], datetime.UTC),
+            "package": packages.get(entry.get("package")),
+        }
+        for entry in entries
     ]
 
 

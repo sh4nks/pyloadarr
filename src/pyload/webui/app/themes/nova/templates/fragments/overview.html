@@ -20,6 +20,23 @@
   hx-swap="morph:outerHTML">
   <div class="tiles">
   {{ tile(_('Downloads'), overview.queue, url_for('app.queue'), with_progress=true) }}
+  <div class="tile">
+    <span class="tile-label">{{ _('Speed') }}</span>
+    <span class="tile-figures">
+      <b class="tile-value">{{ overview.speed|formatsize }}/s</b>
+      {% if overview.time_left %}
+      <span class="tile-detail">{{ _('more than %(time)s left', time=overview.time_left.time) if overview.time_left.is_minimum else _('%(time)s left', time=overview.time_left.time) }}</span>
+      {% endif %}
+    </span>
+    {% set history = overview.speed_history %}
+    {% if history %}
+    <svg class="sparkline" viewBox="0 0 {{ history.last_x }} 100" preserveAspectRatio="none" aria-hidden="true">
+      <polygon points="0,100 {{ history.points }} {{ history.last_x }},100"/>
+      <polyline points="{{ history.points }}"/>
+    </svg>
+    <span class="tile-detail">{{ _('Last %(minutes)d minutes, up to %(speed)s/s', minutes=history.minutes, speed=history.peak|formatsize) }}</span>
+    {% endif %}
+  </div>
   {{ tile(_('Link Grabber'), overview.collector, url_for('app.collector')) }}
   {% if overview.free_space is not none %}
   <div class="tile">
@@ -31,17 +48,30 @@
   </div>
   {% endif %}
   </div>
-  {% if overview.failed.queue or overview.failed.collector or overview.stopped %}
-  <ul id="attention" class="attention" aria-label="{{ _('Needs attention') }}">
+  {% macro chip(href, count, label, tone='') %}
+    <li><a href="{{ href }}"{% if tone %} class="attention-{{ tone }}"{% endif %}><b>{{ count }}</b> {{ label }}</a></li>
+  {% endmacro %}
+  {% set attention %}
     {% if overview.failed.queue %}
-    <li><a href="{{ url_for('app.queue', state='failed') }}">{{ ngettext('%(num)d package in Downloads has failed or offline links', '%(num)d packages in Downloads have failed or offline links', overview.failed.queue) }}</a></li>
+    {{ chip(url_for('app.queue', state='failed'), overview.failed.queue, ngettext('package failed', 'packages failed', overview.failed.queue)) }}
     {% endif %}
     {% if overview.stopped %}
-    <li><a href="{{ url_for('app.queue', state='stopped') }}" class="attention-stopped">{{ ngettext('%(num)d package in Downloads has stopped links', '%(num)d packages in Downloads have stopped links', overview.stopped) }}</a></li>
+    {{ chip(url_for('app.queue', state='stopped'), overview.stopped, ngettext('package stopped', 'packages stopped', overview.stopped), 'stopped') }}
     {% endif %}
     {% if overview.failed.collector %}
-    <li><a href="{{ url_for('app.collector', state='failed') }}">{{ ngettext('%(num)d package in the Link Grabber has failed or offline links', '%(num)d packages in the Link Grabber have failed or offline links', overview.failed.collector) }}</a></li>
+    {{ chip(url_for('app.collector', state='failed'), overview.failed.collector, ngettext('package failed in Link Grabber', 'packages failed in Link Grabber', overview.failed.collector)) }}
     {% endif %}
-  </ul>
+    {% if overview.accounts.invalid %}
+    {{ chip(url_for('app.settings', tab='accounts'), overview.accounts.invalid, ngettext('account not valid', 'accounts not valid', overview.accounts.invalid)) }}
+    {% endif %}
+    {% if overview.accounts.expired %}
+    {{ chip(url_for('app.settings', tab='accounts'), overview.accounts.expired, ngettext('account expired', 'accounts expired', overview.accounts.expired)) }}
+    {% endif %}
+    {% if overview.accounts.expiring %}
+    {{ chip(url_for('app.settings', tab='accounts'), overview.accounts.expiring, ngettext('account expires within a week', 'accounts expire within a week', overview.accounts.expiring), 'soon') }}
+    {% endif %}
+  {% endset %}
+  {% if attention|trim %}
+  <ul id="attention" class="attention" aria-label="{{ _('Needs attention') }}">{{ attention }}</ul>
   {% endif %}
 </section>

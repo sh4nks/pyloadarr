@@ -249,10 +249,18 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
     assert html.lstrip().startswith('<section id="overview"')
     assert _tile_texts(html) == [
         "Downloads 3 / 6 links 2.00 KiB / 5.00 KiB \u00b7 2 packages",
+        "Speed 0.00 B/s Last 30 minutes, up to 0.00 B/s",
         "Link Grabber 1 package 4 links \u00b7 2.00 KiB",
         "Free space 3.00 GiB Downloaded files",
     ]
     assert '<progress class="package-progress" max="6" value="3"' in html
+
+
+def _attention_chips(html):
+    chips = re.findall(
+        r'<li><a href="([^"]+)"(?: class="([^"]+)")?>(.*?)</a></li>', html
+    )
+    return [(href, tone, re.sub(r"<[^>]+>", "", label)) for href, tone, label in chips]
 
 
 @pytest.mark.parametrize(
@@ -271,20 +279,14 @@ def test_overview_sums_up_queue_and_collector(user_client, pyload_core, monkeypa
                 (5, 9, 1),
             ],
             [
-                (
-                    "/queue?state=failed",
-                    "1 package in Downloads has failed or offline links",
-                ),
-                ("/queue?state=stopped", "1 package in Downloads has stopped links"),
-                (
-                    "/collector?state=failed",
-                    "2 packages in the Link Grabber have failed or offline links",
-                ),
+                ("/queue?state=failed", "", "1 package failed"),
+                ("/queue?state=stopped", "attention-stopped", "1 package stopped"),
+                ("/collector?state=failed", "", "2 packages failed in Link Grabber"),
             ],
         ),
         (
             [(1, 9, 1)],
-            [("/queue?state=stopped", "1 package in Downloads has stopped links")],
+            [("/queue?state=stopped", "attention-stopped", "1 package stopped")],
         ),
         ([(1, 0, 3), (2, 12, 1), (3, 2, 1), (4, 3, 1), (5, 4, 1)], []),
     ],
@@ -308,7 +310,7 @@ def test_overview_points_to_the_packages_with_failed_or_stopped_links(
 
     html = user_client.get("/fragments/overview").get_data(as_text=True)
 
-    assert re.findall(r'<li><a href="([^"]+)"[^>]*>([^<]+)</a></li>', html) == attention
+    assert _attention_chips(html) == attention
     assert ('id="attention"' in html) == bool(attention)
 
 
@@ -317,6 +319,137 @@ def test_overview_hides_free_space_without_status_permission(list_only_client):
 
     assert "Downloads" in html
     assert "Free space" not in html
+
+
+@pytest.mark.parametrize(
+    "waiting, download, queue_runs, time_left",
+    [
+        ((8192, 0), {}, True, "00:00:05 left"),
+        ((8192, 1), {}, True, "more than 00:00:05 left"),
+        ((8192, 0), {"size": 0, "bleft": 0}, True, "more than 00:00:04 left"),
+        ((8192, 0), {}, False, "00:00:01 left"),
+    ],
+    ids=[
+        "every size is known",
+        "queued link without size",
+        "download without size",
+        "no other download starts",
+    ],
+)
+def test_overview_tells_how_long_the_queue_takes_at_its_speed(
+    user_client, pyload_core, monkeypatch, waiting, download, queue_runs, time_left
+):
+    from pyload.core.datatypes.enums import DownloadStatus
+
+    downloads = [
+        _download(1, 1, **download),
+        _download(2, 1, status=DownloadStatus.DECRYPTING, size=0),
+    ]
+    status = pyload_core.api.status_server().model_copy(
+        update={"speed": 2048, "download": queue_runs}
+    )
+    monkeypatch.setattr(pyload_core.api, "status_downloads", lambda: downloads)
+    monkeypatch.setattr(pyload_core.api, "status_server", lambda: status)
+    monkeypatch.setattr(pyload_core.db, "get_waiting_sizes", lambda: waiting)
+
+    html = user_client.get("/fragments/overview").get_data(as_text=True)
+
+    assert f"Speed 2.00 KiB/s {time_left} Last 30 minutes" in _tile_texts(html)[1]
+
+
+def test_waiting_sizes_are_those_of_the_links_that_downloads_will_start(
+    pyload_core, add_collector_package
+):
+    #: Other tests leave packages in the queue of the core they share
+    bytes_before, unsized_before = pyload_core.db.get_waiting_sizes()
+    add_collector_package("nova collected")
+    package_id = add_collector_package(
+        links=[*PACKAGE_LINKS, "http://localhost/nova-d.bin"]
+    )
+    pyload_core.api.move_packages(1, [package_id])
+    sized, unsized, loading, failed = _link_ids(pyload_core, package_id)
+    _store_link(pyload_core, sized, "queued", 8192)
+    _store_link(pyload_core, unsized, "queued", 0)
+    _store_link(pyload_core, loading, "downloading", 4096)
+    _store_link(pyload_core, failed, "failed", 1024)
+
+    bytes_after, unsized_after = pyload_core.db.get_waiting_sizes()
+
+    assert (bytes_after - bytes_before, unsized_after - unsized_before) == (8192, 1)
+
+
+@pytest.fixture
+def speed_history(pyload_core):
+    return pyload_core.addon_manager.plugin_map["SpeedHistory"]
+
+
+def test_overview_draws_the_speed_of_the_last_half_hour_up_to_now(
+    user_client, pyload_core, monkeypatch, speed_history
+):
+    status = pyload_core.api.status_server().model_copy(update={"speed": 2048})
+    monkeypatch.setattr(pyload_core.api, "status_server", lambda: status)
+    monkeypatch.setattr(speed_history, "speeds", [0] * 178 + [512, 1024])
+
+    html = user_client.get("/fragments/overview").get_data(as_text=True)
+
+    line = " ".join([*(f"{x},100" for x in range(178)), "178,75", "179,50", "180,0"])
+    assert '<svg class="sparkline" viewBox="0 0 180 100"' in html
+    assert f'<polyline points="{line}"/>' in html
+    assert f'<polygon points="0,100 {line} 180,100"/>' in html
+    assert "Last 30 minutes, up to 2.00 KiB/s" in _tile_texts(html)[1]
+
+
+def test_overview_draws_no_speed_while_the_addon_is_off(
+    user_client, pyload_core, speed_history
+):
+    speed_history.activate()
+    pyload_core.addon_manager.deactivate_addon("SpeedHistory")
+    html = user_client.get("/fragments/overview").get_data(as_text=True)
+    pyload_core.addon_manager.activate_addon("SpeedHistory")
+
+    assert _tile_texts(html)[1] == "Speed 0.00 B/s"
+    assert speed_history.periodical.stopped
+
+
+def test_overview_points_to_accounts_that_are_invalid_expired_or_about_to_expire(
+    user_client, pyload_core, monkeypatch
+):
+    day = 24 * 3600
+    now = time.time()
+    accounts = {
+        "ZorblaxShare": {
+            "rejected": {"valid": False, "validuntil": None},
+            "expired": {"valid": True, "validuntil": now - day},
+            "lapsed": {"valid": True, "validuntil": now - 30 * day},
+        },
+        "QuuxLoad": {
+            "soon": {"valid": True, "validuntil": now + 6 * day},
+            "later": {"valid": True, "validuntil": now + 8 * day},
+            "unlimited": {"valid": True, "validuntil": -1},
+            "not asked yet": {"valid": True},
+            "being added": {"valid": None, "validuntil": None},
+        },
+    }
+    monkeypatch.setattr(pyload_core.account_manager, "accounts", accounts)
+
+    html = user_client.get("/fragments/overview").get_data(as_text=True)
+
+    assert _attention_chips(html) == [
+        ("/settings?tab=accounts", "", "1 account not valid"),
+        ("/settings?tab=accounts", "", "2 accounts expired"),
+        ("/settings?tab=accounts", "attention-soon", "1 account expires within a week"),
+    ]
+
+
+def test_overview_keeps_the_accounts_from_who_cannot_open_them(
+    list_only_client, pyload_core, monkeypatch
+):
+    accounts = {"ZorblaxShare": {"rejected": {"valid": False, "validuntil": None}}}
+    monkeypatch.setattr(pyload_core.account_manager, "accounts", accounts)
+
+    html = list_only_client.get("/fragments/overview").get_data(as_text=True)
+
+    assert 'id="attention"' not in html
 
 
 @pytest.fixture
@@ -338,8 +471,8 @@ def _activity_texts(html):
 
 
 def test_dashboard_lists_the_recent_activity(user_client, activity_log):
-    report = SimpleNamespace(name="Quux Report")
-    station = SimpleNamespace(name="Zorblax Station S01")
+    report = SimpleNamespace(id=0, name="Quux Report")
+    station = SimpleNamespace(id=0, name="Zorblax Station S01")
     season = Path("/library/Zorblax Station/Season 01")
 
     def offline(pypack, name):
@@ -384,6 +517,36 @@ def test_dashboard_lists_the_recent_activity(user_client, activity_log):
         "ok",
     ]
     assert '<time datetime="2031-03-05T12:00:00+00:00" data-local-time>' in html
+
+
+def test_activity_links_a_package_to_its_list_while_it_is_there(
+    user_client, pyload_core, activity_log, add_collector_package
+):
+    from pyload.core.datatypes.enums import Destination
+
+    collected, queued, deleted = (
+        add_collector_package(name)
+        for name in ("Quux Report", "Zorblax Station S01", "Glorptown Chronicles S02")
+    )
+    pyload_core.api.move_packages(Destination.QUEUE, [queued])
+    for package_id in (collected, queued, deleted):
+        activity_log.package_finished(pyload_core.files.get_package(package_id))
+    pyload_core.files.delete_package(deleted)
+    kept_from_before = {"kind": "finished", "name": "Blarp Tapes", "time": 1930478400}
+    activity_log.db.store(
+        "entries",
+        [*activity_log.db.retrieve("entries"), kept_from_before | {"count": 1, "detail": ""}],
+    )
+
+    html = user_client.get("/fragments/activity").get_data(as_text=True)
+
+    names = r'<(a|span) class="activity-name"(?: href="([^"]*)")?>([^<]*)<'
+    assert re.findall(names, html) == [
+        ("span", "", "Glorptown Chronicles S02"),
+        ("a", f"/queue?expanded={queued}#package-{queued}", "Zorblax Station S01"),
+        ("a", f"/collector?expanded={collected}#package-{collected}", "Quux Report"),
+        ("span", "", "Blarp Tapes"),
+    ]
 
 
 def test_activity_fragment_says_when_nothing_has_happened(user_client, activity_log):

@@ -225,6 +225,7 @@ def test_htmx_posts_carry_the_csrf_token(signed_in_page, pyload_core):
     page = signed_in_page
     toggle = page.locator("#toggle-proxy")
     was_pressed = toggle.get_attribute("aria-pressed")
+    page.click("#status-more")
     now_pressed = "false" if was_pressed == "true" else "true"
     try:
         toggle.click()
@@ -256,6 +257,7 @@ def test_csrf_token_of_a_response_is_sent_with_the_next_request(signed_in_page, 
     page.route("**/fragments/server/toggle-proxy", rotate_token_then_swallow)
     toggle = page.locator("#toggle-proxy")
     was_pressed = toggle.get_attribute("aria-pressed")
+    page.click("#status-more")
     try:
         toggle.click()
         expect(toggle).not_to_have_attribute("aria-pressed", was_pressed)
@@ -276,6 +278,7 @@ def test_failed_request_shows_an_error_toast(signed_in_page):
         "**/fragments/server/toggle-proxy", lambda route: route.fulfill(status=500, body="broken")
     )
 
+    page.click("#status-more")
     page.click("#toggle-proxy")
 
     expect(page.locator("#toasts .toast-error")).to_contain_text("500")
@@ -293,6 +296,7 @@ def test_repeated_message_is_shown_as_one_toast(signed_in_page):
         }"""
     )
 
+    page.click("#status-more")
     page.click("#toggle-proxy")
     page.wait_for_function("window.reportedErrors === 1")
     page.click("#toggle-proxy")
@@ -305,6 +309,7 @@ def test_unreachable_server_shows_the_offline_toast(signed_in_page):
     page = signed_in_page
     page.route("**/fragments/server/toggle-proxy", lambda route: route.abort())
 
+    page.click("#status-more")
     page.click("#toggle-proxy")
 
     expect(page.locator("#toasts .toast-error")).to_have_text("Server not reachable")
@@ -770,6 +775,84 @@ def test_path_chooser_fills_the_browsed_field(signed_in_page, live_server):
     expect(chooser).not_to_have_attribute("open", "")
     expect(field).to_have_value(parent)
     assert parent != started_in
+
+
+def test_account_links_are_a_menu_at_the_width_of_a_phone(signed_in_page):
+    page = signed_in_page
+    links = page.locator("#user-menu :is(a, button)")
+    expect(links).to_have_text([ADMIN["username"], "Info", "Logout"])
+    for link in links.all():
+        expect(link).to_be_visible()
+    expect(page.locator("#user-menu-open")).to_be_hidden()
+
+    page.set_viewport_size({"width": 375, "height": 812})
+
+    for link in links.all():
+        expect(link).to_be_hidden()
+    page.click("#user-menu-open")
+    for link in links.all():
+        expect(link).to_be_visible()
+
+
+def test_options_of_the_status_bar_are_a_menu_and_a_phone_leaves_words_out(signed_in_page):
+    page = signed_in_page
+    options = page.locator("#status-options > *")
+    left_out = page.locator("#status :is(.status-prefix, .status-total)")
+    expect(options).to_have_count(3)
+    expect(left_out).to_have_count(3)
+    for hidden in options.all():
+        expect(hidden).to_be_hidden()
+    for shown in left_out.all():
+        expect(shown).to_be_visible()
+
+    page.click("#status-more")
+
+    for option in options.all():
+        expect(option).to_be_visible()
+
+    page.set_viewport_size({"width": 375, "height": 812})
+
+    for hidden in left_out.all():
+        expect(hidden).to_be_hidden()
+
+
+def test_open_status_menu_stays_open_when_the_status_bar_is_refreshed(
+    signed_in_page, pyload_core, monkeypatch
+):
+    page = signed_in_page
+    page.click("#status-more")
+    was_paused = pyload_core.thread_manager.pause
+    monkeypatch.setattr(pyload_core.thread_manager, "pause", not was_paused)
+
+    with page.expect_response(lambda response: STATUS_FRAGMENT in response.url) as refresh:
+        page.evaluate("htmx.trigger(document.body, 'statusChanged')")
+
+    assert refresh.value.status == 200
+    expect(page.locator("#queue-state")).to_contain_text("Running" if was_paused else "Paused")
+    expect(page.locator("#toggle-proxy")).to_be_visible()
+
+
+def test_closed_dialog_leaves_the_focus_on_the_button_of_the_menu_it_was_opened_from(signed_in_page):
+    page = signed_in_page
+    page.click("#status-more")
+    page.click("#limits-open")
+    expect(page.locator("#limits-max-downloads")).to_be_focused()
+
+    page.keyboard.press("Escape")
+
+    expect(page.locator("#status-more")).to_be_focused()
+
+
+def test_reloading_the_account_info_logs_no_error_in_the_console(signed_in_page, live_server):
+    page = signed_in_page
+    logged = []
+    page.on("console", lambda message: logged.append(message.text))
+    page.goto(f"{live_server}/settings?tab=accounts")
+
+    with page.expect_response(lambda response: "accounts?refresh=1" in response.url):
+        page.click("#accounts-refresh")
+
+    assert not [text for text in logged if "hx-disabled-elt" in text]
 
 
 def test_api_key_times_use_the_browser_time_zone(signed_in_page, live_server, app, pyload_core, admin):
@@ -1403,6 +1486,7 @@ def test_download_limits_are_changed_from_the_status_bar(signed_in_page, pyload_
     page = signed_in_page
     dialog = page.locator("#limits")
 
+    page.click("#status-more")
     page.click("#limits-open")
     expect(dialog).to_have_attribute("open", "")
     expect(dialog.locator("#limits-max-downloads")).to_be_focused()

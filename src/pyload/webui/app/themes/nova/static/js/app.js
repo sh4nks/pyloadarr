@@ -178,11 +178,14 @@ function showTimesInBrowserTimeZone() {
 showTimesInBrowserTimeZone();
 document.body.addEventListener("htmx:afterSettle", showTimesInBrowserTimeZone);
 
+const openedFrom = new WeakMap();
+
 function openDialog(id) {
   const dialog = document.getElementById(id);
   if (dialog.open) {
     dialog.querySelector("[autofocus]")?.focus();
   } else {
+    openedFrom.set(dialog, document.activeElement);
     dialog.showModal();
   }
 }
@@ -231,6 +234,11 @@ document.addEventListener(
   (event) => {
     if (event.target.matches?.("dialog[data-empty-on-close]")) {
       event.target.replaceChildren();
+    }
+    // A dialog gives the focus back to what opened it, which a menu that it closed hides
+    const menu = openedFrom.get(event.target)?.closest("[popover]:not(:popover-open)");
+    if (menu) {
+      document.querySelector(`[popovertarget="${menu.id}"]`).focus();
     }
   },
   true,

@@ -8,8 +8,8 @@ import pytest
 from pyload.plugins.addons import ActivityLog as activity_log
 from pyload.plugins.addons.ActivityLog import ActivityLog
 
-STATION = SimpleNamespace(name="Zorblax Station S01")
-REPORT = SimpleNamespace(name="Quux Report")
+STATION = SimpleNamespace(id=1, name="Zorblax Station S01")
+REPORT = SimpleNamespace(id=2, name="Quux Report")
 
 
 @pytest.fixture
