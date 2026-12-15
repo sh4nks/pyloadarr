@@ -237,9 +237,15 @@ document.addEventListener(
     }
     // A dialog gives the focus back to what opened it, which a menu that it closed hides
     const menu = openedFrom.get(event.target)?.closest("[popover]:not(:popover-open)");
+    // The button of the menu is gone with its package
     if (menu) {
-      document.querySelector(`[popovertarget="${menu.id}"]`).focus();
+      document.querySelector(`[popovertarget="${menu.id}"]`)?.focus();
     }
   },
   true,
 );
+
+// Wider than a phone the account links stand in the header, which an open menu would keep them out of
+matchMedia("(max-width: 640px)").addEventListener("change", () => {
+  document.getElementById("user-menu")?.hidePopover();
+});

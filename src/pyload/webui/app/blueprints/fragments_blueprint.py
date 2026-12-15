@@ -237,7 +237,8 @@ class TimeLeft(NamedTuple):
 def queue_time_left(status: ServerStatus) -> TimeLeft | None:
     """
     How long the queue takes at the speed it has now: a minimum while a link has no
-    size yet, and the running downloads alone while no other download starts.
+    size yet, nothing while no size is known at all, and the running downloads alone
+    while no other download starts.
     """
     if not status.speed:
         return None
@@ -252,10 +253,11 @@ def queue_time_left(status: ServerStatus) -> TimeLeft | None:
         api.pyload.db.get_waiting_sizes() if status.download else (0, 0)
     )
     bytes_left = waiting_bytes + sum(download.bleft for download in loading)
-    return TimeLeft(
-        format.time(bytes_left // status.speed, literally=False),
-        bool(waiting_unsized) or not all(download.size for download in loading),
-    )
+    is_minimum = bool(waiting_unsized) or not all(download.size for download in loading)
+    if is_minimum and not bytes_left:
+        return None
+
+    return TimeLeft(format.time(bytes_left // status.speed, literally=False), is_minimum)
 
 
 def speed_history(speed_now: int) -> dict[str, Any] | None:
@@ -342,11 +344,13 @@ def recent_activity() -> list[dict[str, Any]] | None:
     packages = api.pyload.files.get_packages(
         [entry["package"] for entry in entries if "package" in entry]
     )
+    #: After a restart a new package can get the id of a deleted one, with another name
+    named = {(package.id, package.name): package for package in packages.values()}
     return [
         entry
         | {
             "time": datetime.datetime.fromtimestamp(entry["time"], datetime.UTC),
-            "package": packages.get(entry.get("package")),
+            "package": named.get((entry.get("package"), entry["name"])),
         }
         for entry in entries
     ]

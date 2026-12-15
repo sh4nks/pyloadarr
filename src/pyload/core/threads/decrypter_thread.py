@@ -21,7 +21,9 @@ class DecrypterThread(PluginThread):
         self.start()
 
     def get_active_files(self):
-        return [self.active]
+        #: A thread that is finishing has no file anymore, and is still asked for it
+        active = self.active
+        return [active] if active else []
 
     def run(self):
         """

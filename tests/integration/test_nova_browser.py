@@ -843,6 +843,48 @@ def test_closed_dialog_leaves_the_focus_on_the_button_of_the_menu_it_was_opened_
     expect(page.locator("#status-more")).to_be_focused()
 
 
+def test_closed_dialog_copes_with_a_menu_whose_package_is_gone(
+    signed_in_page, live_server, pyload_core, add_collector_package
+):
+    page = signed_in_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(error.message))
+    package_id = add_collector_package("nova-menu-gone")
+    page.goto(f"{live_server}/collector")
+    page.click(f"#package-toggle-{package_id}")
+    page.click(f"#package-more-{package_id}")
+    page.focus(f"#package-recheck-{package_id}")
+    page.keyboard.press("a")
+    expect(page.locator("#add-package")).to_have_attribute("open", "")
+    pyload_core.api.delete_packages([package_id])
+    refresh_packages(page)
+    expect(page.locator(f"#package-more-{package_id}")).to_have_count(0)
+    #: The page handles the close of a dialog after the dialog is closed
+    page.evaluate(
+        """document.getElementById("add-package").addEventListener("close", () => {
+            window.closeWasHandled = true;
+        })"""
+    )
+
+    page.keyboard.press("Escape")
+
+    page.wait_for_function("window.closeWasHandled")
+    assert errors == []
+
+
+def test_open_account_menu_is_closed_when_the_page_gets_wider_than_a_phone(signed_in_page):
+    page = signed_in_page
+    open_menu = page.locator("#user-menu:popover-open")
+    page.set_viewport_size({"width": 375, "height": 812})
+    page.click("#user-menu-open")
+    expect(open_menu).to_have_count(1)
+
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+    expect(open_menu).to_have_count(0)
+    expect(page.locator("#user-menu a").first).to_be_visible()
+
+
 def test_reloading_the_account_info_logs_no_error_in_the_console(signed_in_page, live_server):
     page = signed_in_page
     logged = []

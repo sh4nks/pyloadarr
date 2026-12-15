@@ -328,12 +328,14 @@ def test_overview_hides_free_space_without_status_permission(list_only_client):
         ((8192, 1), {}, True, "more than 00:00:05 left"),
         ((8192, 0), {"size": 0, "bleft": 0}, True, "more than 00:00:04 left"),
         ((8192, 0), {}, False, "00:00:01 left"),
+        ((0, 0), {"size": 0, "bleft": 0}, True, None),
     ],
     ids=[
         "every size is known",
         "queued link without size",
         "download without size",
         "no other download starts",
+        "no size is known",
     ],
 )
 def test_overview_tells_how_long_the_queue_takes_at_its_speed(
@@ -354,7 +356,8 @@ def test_overview_tells_how_long_the_queue_takes_at_its_speed(
 
     html = user_client.get("/fragments/overview").get_data(as_text=True)
 
-    assert f"Speed 2.00 KiB/s {time_left} Last 30 minutes" in _tile_texts(html)[1]
+    shown = filter(None, ["Speed 2.00 KiB/s", time_left, "Last 30 minutes"])
+    assert " ".join(shown) in _tile_texts(html)[1]
 
 
 def test_waiting_sizes_are_those_of_the_links_that_downloads_will_start(
@@ -404,8 +407,10 @@ def test_overview_draws_no_speed_while_the_addon_is_off(
 ):
     speed_history.activate()
     pyload_core.addon_manager.deactivate_addon("SpeedHistory")
-    html = user_client.get("/fragments/overview").get_data(as_text=True)
-    pyload_core.addon_manager.activate_addon("SpeedHistory")
+    try:
+        html = user_client.get("/fragments/overview").get_data(as_text=True)
+    finally:
+        pyload_core.addon_manager.activate_addon("SpeedHistory")
 
     assert _tile_texts(html)[1] == "Speed 0.00 B/s"
     assert speed_history.periodical.stopped
@@ -547,6 +552,21 @@ def test_activity_links_a_package_to_its_list_while_it_is_there(
         ("a", f"/collector?expanded={collected}#package-{collected}", "Quux Report"),
         ("span", "", "Blarp Tapes"),
     ]
+
+
+def test_activity_does_not_link_the_package_that_got_the_id_of_a_deleted_one(
+    user_client, activity_log, add_collector_package
+):
+    #: The core gives the ids of deleted packages again after a restart
+    reused_id = add_collector_package("Quux Report")
+    of_deleted = {"kind": "finished", "name": "Zorblax Station S01", "package": reused_id}
+    activity_log.db.store(
+        "entries", [of_deleted | {"time": 1930478400, "count": 1, "detail": ""}]
+    )
+
+    html = user_client.get("/fragments/activity").get_data(as_text=True)
+
+    assert '<span class="activity-name">Zorblax Station S01</span>' in html
 
 
 def test_activity_fragment_says_when_nothing_has_happened(user_client, activity_log):
