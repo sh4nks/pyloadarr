@@ -86,6 +86,9 @@ def flask_config(core: Core) -> dict[str, Any]:
         "MAX_CONTENT_LENGTH": 16 * MEBIBYTE,
         "MAX_FORM_MEMORY_SIZE": 4 * MEBIBYTE,
         "WTF_CSRF_TIME_LIMIT": None,
+        #: A compressed file gets another ETag, which is only compared with the one
+        #: the browser sends for the endpoints named here
+        "COMPRESS_STREAMING_ENDPOINT_CONDITIONAL": ["static", "_themes.static"],
         "SESSION_TYPE": "cachelib",
         "SESSION_CACHELIB": session_store(userdir),
         "SESSION_COOKIE_NAME": session_cookie_name(use_ssl, path_prefix, webui["port"]),

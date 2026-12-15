@@ -1621,6 +1621,20 @@ def test_poll_of_unchanged_fragment_is_answered_without_a_body(
     assert "X-CSRFToken" in response.headers
 
 
+def test_unchanged_compressed_stylesheet_is_answered_without_a_body(anonymous_client):
+    headers = {"Accept-Encoding": "zstd"}
+    shown = anonymous_client.get("/web/_themes/nova/css/app.css", headers=headers)
+
+    response = anonymous_client.get(
+        "/web/_themes/nova/css/app.css",
+        headers={**headers, "If-None-Match": shown.headers["ETag"]},
+    )
+
+    assert shown.headers["Content-Encoding"] == "zstd"
+    assert response.status_code == 304
+    assert response.data == b""
+
+
 EVENTS = "/fragments/events"
 
 
