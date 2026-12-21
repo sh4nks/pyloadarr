@@ -2,12 +2,13 @@
 
 What changed in pyLoadarr since it was forked from pyLoad `develop` on 2026-12-05.
 
-## Unreleased
+## 1.3.0 - 2026-12-21
 
 ### Added
 
 - A link that is already in a list is added as skipped and names the package
 - A link that was loaded before is added as skipped, with the day and the package
+- Option "Skip links that are in a list or were loaded before" to turn that off
 - "Loaded links" in the download settings counts the remembered links and forgets them
 - `skip_duplicates` to add such links as they are (API method `add_package`)
 
@@ -17,6 +18,7 @@ What changed in pyLoadarr since it was forked from pyLoad `develop` on 2026-12-0
 - A skipped link shows why next to its badge; "Unskip" removes the reason
 - The log names the reason of a skipped download instead of a plugin
 - "Add Package" asks about links that were loaded before, and not about skipped ones
+- Deleting a link that was not loaded queues the link that was skipped for it
 
 ## 1.2.0 - 2026-12-15
 
@@ -40,6 +42,7 @@ What changed in pyLoadarr since it was forked from pyLoad `develop` on 2026-12-0
 - Keyboard shortcuts: `a` for "Add Package", `/` for the search, `Delete` for the selection
 - Archive passwords of `ExtractArchive` can be edited in the settings
 - Number of online, offline and unknown links of a collected package
+- "Move online links only" for a package of the Link Grabber that has online links and others
 - `MegaCoNz`: the online check names the files of a folder link
 - Header menu and a two-row status bar at the width of a phone
 
@@ -56,6 +59,7 @@ What changed in pyLoadarr since it was forked from pyLoad `develop` on 2026-12-0
 - `MediaLibrary` logs every file it moved or skipped
 - The numbers of the status bar have words ("1 active", "5 queued")
 - An active download on the dashboard links to its package
+- Merged pyLoad `develop` up to `d09c736c2`: the captcha frame, the login detection and the account info of `DdownloadCom`, and the symlink check of an extraction looks at the entries of the archive only
 
 ### Fixed
 
@@ -71,6 +75,8 @@ What changed in pyLoadarr since it was forked from pyLoad `develop` on 2026-12-0
 - A list says that it is empty whatever state is filtered
 - A failed link and a file that was not moved are counted once in the recent activity
 - The offline page does not reload itself when it was opened by its own address
+- The browser keeps the styles and scripts it already has instead of loading them with every page
+- The status bar and the dashboard overview no longer fail for a moment while a decrypter is finishing
 
 ## 1.1.0 - 2026-12-12
 
