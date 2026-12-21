@@ -13,7 +13,7 @@ from .hoster import BaseHoster
 class BaseDownloader(BaseHoster):
     __name__ = "BaseDownloader"
     __type__ = "downloader"
-    __version__ = "0.85"
+    __version__ = "0.86"
     __status__ = "stable"
 
     __pattern__ = r"^unmatchable$"
@@ -492,7 +492,11 @@ class BaseDownloader(BaseHoster):
                     5,
                     7,
                 ):  #: finished / downloading / waiting / starting
-                    self.skip(pyfile.pluginname)
+                    self.skip(
+                        self._("Same file as another link in package {}").format(
+                            pyfile.package().name
+                        )
+                    )
 
         dl_root_folder = self.pyload.config.get("general", "storage_folder")
         dl_file = os.path.join(dl_root_folder, pack_folder, self.pyfile.name)
@@ -509,7 +513,11 @@ class BaseDownloader(BaseHoster):
             plugin = self.pyload.db.find_duplicates(
                 self.pyfile.id, pack_folder, self.pyfile.name
             )
-            msg = plugin[0] if plugin else self._("File exists")
+            msg = (
+                self._("File exists, another link has loaded it")
+                if plugin
+                else self._("File exists")
+            )
             self.skip(msg)
 
         else:

@@ -1199,6 +1199,11 @@ def test_add_package_asks_about_links_that_are_already_there(
     user_client, pyload_core, add_collector_package
 ):
     add_collector_package("nova <first>", ["http://localhost/one.bin"])
+    gone = add_collector_package("nova gone", ["http://localhost/loaded-before.bin"])
+    pyfile = pyload_core.files.get_file(_link_ids(pyload_core, gone)[0])
+    pyload_core.files.remember_finished(pyfile)
+    pyfile.release()
+    pyload_core.files.delete_package(gone)
     partly_new = base64.b64encode(b"http://localhost/two.bin http://localhost/three.bin")
     links = [
         "http://localhost/two.bin",
@@ -1206,6 +1211,7 @@ def test_add_package_asks_about_links_that_are_already_there(
         partly_new.decode(),
         "http://localhost/three.bin",
         "http://localhost/two.bin",
+        "https://localhost/loaded-before.bin",
     ]
 
     response = user_client.post(
@@ -1213,11 +1219,15 @@ def test_add_package_asks_about_links_that_are_already_there(
     )
     html = response.get_data(as_text=True)
 
-    assert "3 links are already there:" in html
+    assert "4 links are already there:" in html
     assert _duplicates(html) == [
         ("http://localhost/one.bin", "Link Grabber: nova &lt;first&gt;"),
         ("http://localhost/three.bin", "Twice in these links"),
         ("http://localhost/two.bin", "Twice in these links"),
+        (
+            "https://localhost/loaded-before.bin",
+            f"Loaded on {time.strftime('%Y-%m-%d')}: nova gone",
+        ),
     ]
     assert _choices(html) == [NEW_ONLY, ALL_LINKS]
     assert "HX-Trigger" not in response.headers
@@ -1248,8 +1258,9 @@ def test_add_package_leaves_out_the_links_that_are_already_there_or_adds_them_al
         assert checked == [[added[0]], 5]
         (package,) = packages
         assert [
-            link.url for link in pyload_core.api.get_package_data(package.pid).links
-        ] == added
+            (link.url, link.error)
+            for link in pyload_core.api.get_package_data(package.pid).links
+        ] == [(url, "") for url in added]
     finally:
         pyload_core.api.delete_packages([package.pid for package in packages])
 
@@ -1579,7 +1590,7 @@ def add_collector_package(pyload_core):
 
     def add(name="nova <package>", links=PACKAGE_LINKS):
         package_ids.append(
-            pyload_core.api.add_package(name, links, Destination.COLLECTOR)
+            pyload_core.api.add_package(name, links, Destination.COLLECTOR, False)
         )
         return package_ids[-1]
 

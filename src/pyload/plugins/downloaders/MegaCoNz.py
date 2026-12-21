@@ -854,7 +854,7 @@ def get_info(urls):
 class MegaCoNz(BaseDownloader):
     __name__ = "MegaCoNz"
     __type__ = "downloader"
-    __version__ = "0.63"
+    __version__ = "0.64"
     __status__ = "testing"
 
     __pattern__ = r"https?://(?:www\.)?mega(?:\.co)?\.nz/(?:file/(?P<ID1>[\w^_]+)#(?P<K1>[\w\-,=]+)|folder/(?P<ID2>[\w^_]+)#(?P<K2>[\w\-,=]+)/file/(?P<NID>[\w^_]+)|#!(?P<ID3>[\w^_]+)!(?P<K3>[\w\-,=]+))"
@@ -1023,7 +1023,11 @@ class MegaCoNz(BaseDownloader):
                 and pyfile.status in (5, 7, 10, 11, 12)
                 and pyfile.package().folder == pack_folder
             ):
-                self.skip(pyfile.pluginname)
+                self.skip(
+                    self._("Same file as another link in package {}").format(
+                        pyfile.package().name
+                    )
+                )
 
     def download_chunked(self, url, filename, file_size):
         """

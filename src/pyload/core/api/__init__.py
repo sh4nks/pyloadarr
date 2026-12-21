@@ -535,13 +535,20 @@ class Api:
     @legacy("addPackage")
     @permission(Perms.ADD)
     @post
-    def add_package(self, name: str, links: list[str], dest: Destination = Destination.QUEUE) -> int:
+    def add_package(
+        self,
+        name: str,
+        links: list[str],
+        dest: Destination = Destination.QUEUE,
+        skip_duplicates: bool = True,
+    ) -> int:
         """
         Adds a package, with links to desired destination.
 
         :param name: name of the new package
         :param links: list of urls
         :param dest: `Destination`
+        :param skip_duplicates: add a link that is in a list already as skipped
         :return: package id of the new package
         """
         if self.pyload.config.get("general", "folder_per_package"):
@@ -555,7 +562,7 @@ class Api:
         sanitized_name = name.replace("\n", "\\n").replace("\r", "\\r")
         package_id = self.pyload.files.add_package(sanitized_name, folder, Destination(dest))
 
-        self.pyload.files.add_links(links, package_id)
+        self.pyload.files.add_links(links, package_id, skip_duplicates)
 
         self.pyload.log.info(
             self._("Added package {name} containing {count:d} links").format(

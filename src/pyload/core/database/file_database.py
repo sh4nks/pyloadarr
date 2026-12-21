@@ -1,3 +1,6 @@
+import hashlib
+import itertools
+
 from ..datatypes.pyfile import PyFile
 from ..datatypes.pypackage import PyPackage
 from ..utils import format
@@ -71,15 +74,26 @@ class FileDatabaseMethods:
         return self.c.lastrowid
 
     @style.queue
-    def add_links(self, links, package):
+    def add_links(self, links, package, skipped):
         """
-        links is a list of tuples (url,plugin)
+        links is a list of tuples (url,plugin), skipped maps the position of a link
+        that is added as skipped to the reason
         """
         order = self._next_file_order(package)
-        orders = [order + x for x in range(len(links))]
-        links = [(x[0], parse.name(x[0]), x[1], package, o) for x, o in zip(links, orders)]
+        links = [
+            (
+                url,
+                parse.name(url),
+                plugin,
+                package,
+                order + position,
+                4 if position in skipped else 3,
+                skipped.get(position, ""),
+            )
+            for position, (url, plugin) in enumerate(links)
+        ]
         self.c.executemany(
-            "INSERT INTO links(url, name, plugin, package, linkorder) VALUES(?,?,?,?,?)",
+            "INSERT INTO links(url, name, plugin, package, linkorder, status, error) VALUES(?,?,?,?,?,?,?)",
             links,
         )
 
@@ -563,17 +577,73 @@ class FileDatabaseMethods:
         return self.c.fetchall()
 
     @style.queue
-    def get_packages_of_links(self, urls):
+    def get_links_of_plugins(self, plugins):
         """
-        return (url, package name, queue) for every link with one of these urls.
+        return (url, plugin, package name, queue) for every link of these plugins.
+        A skipped link is not loaded, and a link that is decrypted makes way for
+        the links it stands for, so neither is among them.
         """
         self.c.execute(
-            "SELECT l.url, p.name, p.queue FROM links AS l "
+            "SELECT l.url, l.plugin, p.name, p.queue FROM links AS l "
             "INNER JOIN packages AS p ON l.package=p.id "
-            f"WHERE l.url IN ({self._placeholders(urls)})",
-            urls,
+            f"WHERE l.plugin IN ({self._placeholders(plugins)}) AND l.status NOT IN (4,10)",
+            plugins,
         )
         return self.c.fetchall()
+
+    @style.queue
+    def add_finished_link(self, key, package, finished):
+        """
+        a key can hold what loads the link (a decryption key, a password), so its
+        digest is stored.
+        """
+        self.c.execute(
+            "INSERT OR REPLACE INTO finished_links(key, package, finished) VALUES(?,?,?)",
+            (hashlib.sha256(key.encode()).hexdigest(), package, finished),
+        )
+
+    @style.queue
+    def get_finished_links(self, keys):
+        """
+        return (key, package name, time) for every link with one of these keys that
+        was finished.
+        """
+        digests = {hashlib.sha256(key.encode()).hexdigest(): key for key in keys}
+        rows = []
+        #: SQLite takes a limited number of values in one statement
+        for some in itertools.batched(digests, 500):
+            self.c.execute(
+                "SELECT key, package, finished FROM finished_links "
+                f"WHERE key IN ({self._placeholders(some)})",
+                some,
+            )
+            rows += [
+                (digests[digest], package, finished)
+                for digest, package, finished in self.c
+            ]
+        return rows
+
+    @style.queue
+    def get_skipped_links(self, reason):
+        """
+        return (id, url, plugin) for every link that was skipped for this reason,
+        the oldest first.
+        """
+        self.c.execute(
+            "SELECT id, url, plugin FROM links WHERE status=4 AND error=? ORDER BY id",
+            (reason,),
+        )
+        return self.c.fetchall()
+
+    @style.queue
+    def count_finished_links(self):
+        self.c.execute("SELECT COUNT(*) FROM finished_links")
+        return self.c.fetchone()[0]
+
+    @style.queue
+    def forget_finished_links(self):
+        with self.conn:
+            self.c.execute("DELETE FROM finished_links")
 
     @style.queue
     def delete_finished(self):

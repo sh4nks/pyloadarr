@@ -230,6 +230,9 @@ class DatabaseThread(Thread):
         )
         self.c.execute('CREATE INDEX IF NOT EXISTS "p_id_index" ON links(package)')
         self.c.execute(
+            'CREATE TABLE IF NOT EXISTS "finished_links" ("key" TEXT PRIMARY KEY, "package" TEXT NOT NULL, "finished" INTEGER NOT NULL)'
+        )
+        self.c.execute(
             'CREATE TABLE IF NOT EXISTS "storage" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "identifier" TEXT NOT NULL, "key" TEXT NOT NULL, "value" TEXT DEFAULT "")'
         )
         self.c.execute(

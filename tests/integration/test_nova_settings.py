@@ -326,6 +326,31 @@ def test_archive_passwords_need_the_settings_permission(list_only_client, passwo
     assert not password_file.exists()
 
 
+def _remembered_links(html):
+    count = re.search(r'<p id="loaded-links-count">(\d+) ', html)
+    return count and int(count[1])
+
+
+def test_download_section_counts_the_loaded_links_and_forgets_them(
+    user_client, pyload_core
+):
+    link = ("http://localhost/settings/loaded-before.bin", "DefaultPlugin")
+    key = pyload_core.plugin_manager.link_key(*link)
+    pyload_core.db.add_finished_link(key, "Zorblax Station", 0)
+    remembered = pyload_core.db.count_finished_links()
+
+    section = user_client.get("/fragments/settings/core/download")
+    other_section = user_client.get("/fragments/settings/core/general")
+    known_before = key in pyload_core.files.known_links([link])
+    forgotten = user_client.post("/fragments/settings/loaded-links/forget")
+
+    assert _remembered_links(section.get_data(as_text=True)) == remembered
+    assert 'id="loaded-links"' not in other_section.get_data(as_text=True)
+    assert _events(forgotten)["showToast"]["message"] == "Loaded links forgotten"
+    assert _remembered_links(forgotten.get_data(as_text=True)) == 0
+    assert (known_before, key in pyload_core.files.known_links([link])) == (True, False)
+
+
 @pytest.mark.parametrize(
     "path",
     ["/fragments/settings/core/nonsense", "/fragments/settings/elsewhere/download"],
@@ -1018,6 +1043,7 @@ ACCOUNT_REQUESTS = [
 SETTINGS_REQUESTS = [
     ("get", "/fragments/settings/core/download"),
     ("post", "/fragments/settings/core/download"),
+    ("post", "/fragments/settings/loaded-links/forget"),
     ("get", "/fragments/paths?kind=folder"),
 ]
 

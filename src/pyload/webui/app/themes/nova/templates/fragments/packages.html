@@ -271,7 +271,7 @@
               {% endif %}
               <span class="link-name" title="{{ link.url }}">{{ link.name }}</span>
               <span class="badge badge-{{ status_tones.get(link.status|int, 'idle') }}">{{ link.statusmsg }}</span>
-              {% if link.error %}<span class="link-error">{{ link.error }}</span>{% endif %}
+              {% if link.error %}<span class="{{ 'hint' if link.status|int == 4 else 'link-error' }}">{{ link.error }}</span>{% endif %}
               {% set download = downloads.get(link.fid) %}
               {% if download %}
               <span class="link-progress">

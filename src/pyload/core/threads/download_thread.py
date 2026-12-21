@@ -54,6 +54,7 @@ class DownloadThread(PluginThread):
                         self._("Download finished: {}").format(pyfile.name)
                     )
                     self.pyload.addon_manager.download_finished(pyfile)
+                    self.pyload.files.remember_finished(pyfile)
                     self.pyload.files.check_package_finished(pyfile)
 
                 except NotImplementedError:
@@ -166,11 +167,12 @@ class DownloadThread(PluginThread):
                 # continue
 
                 except Skip as exc:
+                    pyfile.error = str(exc)
                     pyfile.set_status("skipped")
 
                     self.pyload.log.info(
-                        self._("Download skipped: {name} due to {plugin}").format(
-                            name=pyfile.name, plugin=exc
+                        self._("Download skipped: {name} | {msg}").format(
+                            name=pyfile.name, msg=exc
                         )
                     )
 

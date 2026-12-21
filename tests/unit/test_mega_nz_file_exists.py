@@ -73,8 +73,7 @@ def test_second_link_to_a_file_that_is_in_work_in_its_package_is_skipped(
     plugin.pyload.files.cache[2] = SimpleNamespace(
         name=f"{name}.crypted",
         status=status,
-        pluginname="MegaCoNz",
-        package=lambda: SimpleNamespace(folder=folder),
+        package=lambda: SimpleNamespace(folder=folder, name=folder),
     )
 
     assert check_that_skips(plugin) == skipped_by

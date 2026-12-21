@@ -85,7 +85,26 @@ def show_config_section(category: str, section: str) -> ResponseReturnValue:
     body = render_config_section(category, section)
     if (category, section) == ("plugin", "ExtractArchive"):
         body += render_archive_passwords()
+    if (category, section) == ("core", "download"):
+        body += render_loaded_links()
     return body
+
+
+def render_loaded_links() -> str:
+    return render_template(
+        "fragments/loaded_links.html", remembered=api.pyload.db.count_finished_links()
+    )
+
+
+@bp.route(
+    "/settings/loaded-links/forget", methods=["POST"], endpoint="forget_loaded_links"
+)
+@fragment("SETTINGS")
+def forget_loaded_links() -> ResponseReturnValue:
+    api.pyload.db.forget_finished_links()
+    return with_events(
+        render_loaded_links(), showToast=toast(_("Loaded links forgotten"))
+    )
 
 
 def archive_password_file() -> str | None:

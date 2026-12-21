@@ -2,6 +2,22 @@
 
 What changed in pyLoadarr since it was forked from pyLoad `develop` on 2026-12-05.
 
+## Unreleased
+
+### Added
+
+- A link that is already in a list is added as skipped and names the package
+- A link that was loaded before is added as skipped, with the day and the package
+- "Loaded links" in the download settings counts the remembered links and forgets them
+- `skip_duplicates` to add such links as they are (API method `add_package`)
+
+### Changed
+
+- Another spelling of a link (`http`, `www.`, an older URL form) is the same link
+- A skipped link shows why next to its badge; "Unskip" removes the reason
+- The log names the reason of a skipped download instead of a plugin
+- "Add Package" asks about links that were loaded before, and not about skipped ones
+
 ## 1.2.0 - 2026-12-15
 
 ### Added

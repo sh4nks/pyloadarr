@@ -79,6 +79,11 @@
                     "$ref": "#/components/schemas/Destination",
                     "default": 1,
                     "description": "`Destination`"
+                  },
+                  "skip_duplicates": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "add a link that is in a list already as skipped"
                   }
                 },
                 "required": [

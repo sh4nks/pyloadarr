@@ -408,21 +408,28 @@ def links_of(line: str) -> list[str]:
 
 def duplicate_links(lines: list[str]) -> dict[int, tuple[str, str]]:
     """
-    Maps the position of each line whose links are in a list already, or in a line
-    before it, to the first of its links and to where that link is.
+    Maps the position of each line whose links are in a list already, were loaded
+    before or are in a line before it, to the first of its links and to where that
+    link is.
     """
-    links = [links_of(line) for line in lines]
-    places = {
-        url: "{}: {}".format(_("Downloads") if queue else _("Link Grabber"), name)
-        for url, name, queue in api.pyload.db.get_packages_of_links(
-            [url for urls in links for url in urls]
-        )
-    }
+    plugins = api.pyload.plugin_manager
+    links = [plugins.parse_urls(links_of(line)) for line in lines]
+    known = api.pyload.files.known_links([link for line in links for link in line])
+    places = {}
+    for key, (name, queue, finished) in known.items():
+        if finished is None:
+            place = _("Downloads") if queue else _("Link Grabber")
+        else:
+            loaded = time.strftime("%Y-%m-%d", time.localtime(finished))
+            place = _("Loaded on %(date)s", date=loaded)
+        places[key] = f"{place}: {name}"
+
     duplicates = {}
-    for position, urls in enumerate(links):
-        if all(url in places for url in urls):
-            duplicates[position] = (urls[0], places[urls[0]])
-        places.update(dict.fromkeys(urls, _("Twice in these links")))
+    for position, line in enumerate(links):
+        keys = [plugins.link_key(url, plugin) for url, plugin in line]
+        if all(key in places for key in keys):
+            duplicates[position] = (line[0][0], places[keys[0]])
+        places.update(dict.fromkeys(keys, _("Twice in these links")))
 
     return duplicates
 
@@ -504,7 +511,7 @@ def add_package() -> ResponseReturnValue:
         name = name or container_name
         links.insert(0, save_container(container, container_name))
 
-    package_id = api.add_package(name, links, destination)
+    package_id = api.add_package(name, links, destination, decision != "add")
     if password:
         api.set_package_data(package_id, {"password": password})
 

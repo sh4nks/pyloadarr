@@ -189,9 +189,8 @@ def test_restart_turns_a_skipped_link_on_again(pyload_core, add_package):
 
 def test_unskip_queues_a_skipped_link_under_its_name(pyload_core, add_package):
     package_id = add_package(Destination.COLLECTOR)
-    skipped = add_link(pyload_core, package_id, "s01e01.mkv")
+    skipped = add_link(pyload_core, package_id, "s01e01.mkv", "skipped", "File exists")
     failed = add_link(pyload_core, package_id, "s01e02.mkv", "failed", "404")
-    pyload_core.api.skip_files([skipped])
 
     pyload_core.api.unskip_files([skipped, failed])
 

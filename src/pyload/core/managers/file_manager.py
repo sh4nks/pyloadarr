@@ -1,5 +1,6 @@
 import os
 import re
+import time
 from itertools import chain
 from threading import RLock
 from typing import Any, Callable, Optional, Union
@@ -129,20 +130,114 @@ class FileManager:
 
         return packs
 
+    def known_links(
+        self, links: list[tuple[str, str]]
+    ) -> dict[str, tuple[str, Optional[int], Optional[int]]]:
+        """
+        maps the keys of the links that are in a list already or were loaded before
+        to (package name, queue, time it was finished), as far as these (url, plugin)
+        links can be among them. A link that is in a list has no time, one that was
+        loaded before has no queue. A container is not looked up: its file is saved
+        under the name it came with, which says nothing about what is in it.
+        """
+        plugins = self.pyload.plugin_manager
+        key_of = plugins.link_key
+        links = [link for link in links if link[1] not in plugins.container_plugins]
+        known = {
+            key: (package, None, finished)
+            for key, package, finished in self.pyload.db.get_finished_links(
+                [key_of(url, plugin) for url, plugin in links]
+            )
+        }
+        listed = self.pyload.db.get_links_of_plugins(
+            list({plugin for url, plugin in links})
+        )
+        for url, plugin, package, queue in listed:
+            known[key_of(url, plugin)] = (package, queue, None)
+
+        return known
+
+    def remember_finished(self, pyfile: PyFile) -> None:
+        """
+        keeps in mind that this link was loaded, for when it is added again after
+        it has left the lists.
+        """
+        self.pyload.db.add_finished_link(
+            self.pyload.plugin_manager.link_key(pyfile.url, pyfile.pluginname),
+            pyfile.package().name,
+            int(time.time()),
+        )
+
+    def _duplicate_reason(self, package: str, finished: Optional[int]) -> str:
+        if finished is None:
+            return self._("Already in package {}").format(package)
+        return self._("Already loaded on {date} in package {name}").format(
+            date=time.strftime("%Y-%m-%d", time.localtime(finished)), name=package
+        )
+
+    def _queue_duplicates(self, links: list[tuple[str, str]], package: str) -> None:
+        """
+        these (url, plugin) links of a package were deleted before they were loaded.
+        Of the links that were skipped for each of them the oldest is queued, and the
+        others say where the link is now.
+        """
+        key_of = self.pyload.plugin_manager.link_key
+        deleted = {key_of(url, plugin) for url, plugin in links}
+        known = self.known_links(links)
+        reason = self._duplicate_reason(package, None)
+        for fid, url, plugin in self.pyload.db.get_skipped_links(reason):
+            key = key_of(url, plugin)
+            if key not in deleted:
+                continue
+            pyfile = self.get_file(fid)
+            if key in known:
+                name, queue, finished = known[key]
+                pyfile.error = self._duplicate_reason(name, finished)
+                pyfile.sync()
+            else:
+                heir = pyfile.package()
+                known[key] = (heir.name, heir.queue, None)
+                heir.set_finished = False
+                pyfile.error = ""
+                pyfile.set_status("queued")
+            pyfile.release()
+
     @lock
     @change
-    def add_links(self, urls: list[str], package: int) -> None:
+    def add_links(
+        self, urls: list[str], package: int, skip_duplicates: bool = True
+    ) -> None:
         """
-        adds links.
+        adds links. A link that is in a list already, was loaded before or is a
+        second time among these is added as skipped, with where it is as the reason,
+        unless the setting for it is off.
         """
         self.pyload.addon_manager.dispatch_event("links_added", urls, package)
 
         data = self.pyload.plugin_manager.parse_urls(urls)
+        p = self.get_package(package)
 
-        self.pyload.db.add_links(data, package)
+        skipped = {}
+        if skip_duplicates and self.pyload.config.get("download", "skip_duplicates"):
+            plugins = self.pyload.plugin_manager
+            known = self.known_links(data)
+            for position, (url, plugin) in enumerate(data):
+                key = plugins.link_key(url, plugin)
+                if key in known:
+                    name, queue, finished = known[key]
+                    skipped[position] = self._duplicate_reason(name, finished)
+                elif plugin not in plugins.container_plugins:
+                    known[key] = (p.name, p.queue, None)
+        if skipped:
+            self.pyload.log.info(
+                self._(
+                    "Skipped {count:d} links of package {name}, they are in a list or were loaded before"
+                ).format(count=len(skipped), name=p.name)
+            )
+
+        self.pyload.db.add_links(data, package, skipped)
         self.pyload.thread_manager.create_info_thread(data, package)
 
-        p = self.get_package(package)
         self.pyload.event_manager.add_event(
             UpdateEvent("pack", package, "collector" if not p.queue else "queue")
         )
@@ -184,6 +279,11 @@ class FileManager:
         queue = p.queue
 
         e = RemoveEvent("pack", id, "collector" if not p.queue else "queue")
+        not_loaded = [
+            (link["url"], link["plugin"])
+            for link in p.get_children().values()
+            if link["status"] not in (0, 4)
+        ]
 
         pyfiles = list(self.cache.values())
         for pyfile in pyfiles:
@@ -194,6 +294,7 @@ class FileManager:
         unfinished = self.pyload.db.get_unfinished_names(id)
         self.pyload.db.delete_package(p)
         self._remove_chunks(p.folder, unfinished)
+        self._queue_duplicates(not_loaded, p.name)
         self.pyload.event_manager.add_event(e)
         self.pyload.addon_manager.dispatch_event("package_deleted", id)
 
@@ -268,6 +369,8 @@ class FileManager:
         self._remove_chunks(
             f.package().folder, [name for name in unfinished if name not in remaining]
         )
+        if f.status not in (0, 4):
+            self._queue_duplicates([(f.url, f.pluginname)], f.package().name)
 
         self.pyload.event_manager.add_event(e)
 
@@ -897,6 +1000,7 @@ class FileManager:
             pyfile = self.get_file(int(fid))
             if pyfile and pyfile.has_status("skipped"):
                 pyfile.package().set_finished = False
+                pyfile.error = ""
                 pyfile.set_status("queued")
                 pyfile.release()
 

@@ -253,6 +253,74 @@ def test_job_handed_over_while_a_skipped_one_is_wound_up_stays_with_the_thread()
     assert held_after_the_skip == [next_job]
 
 
+def test_skipped_link_is_stored_with_the_reason():
+    thread = download_thread.DownloadThread.__new__(download_thread.DownloadThread)
+    thread.queue = queue.Queue()
+    thread._ = str
+    thread.m = SimpleNamespace(threads=[thread])
+    thread.pyload = SimpleNamespace(
+        log=Mock(),
+        files=SimpleNamespace(
+            save=lambda: None, check_package_finished=lambda pyfile: None
+        ),
+    )
+    stored = []
+
+    def skip(starting):
+        raise Skip("File exists")
+
+    skipped = SimpleNamespace(
+        name="s01e01.mkv",
+        has_plugin=lambda: True,
+        plugin=SimpleNamespace(check_for_same_files=skip),
+        set_status=lambda status: stored.append((status, skipped.error)),
+        release=lambda: None,
+        check_if_processed=lambda: None,
+    )
+    thread.put(skipped)
+    thread.queue.put("quit")
+
+    thread.run()
+
+    assert stored == [("skipped", "File exists")]
+
+
+def test_finished_download_is_remembered_once_the_addons_took_it():
+    thread = download_thread.DownloadThread.__new__(download_thread.DownloadThread)
+    thread.queue = queue.Queue()
+    thread._ = str
+    thread.m = SimpleNamespace(threads=[thread])
+    steps = []
+    thread.pyload = SimpleNamespace(
+        log=Mock(),
+        addon_manager=SimpleNamespace(
+            download_preparing=lambda pyfile: None,
+            download_finished=lambda pyfile: steps.append("addons"),
+        ),
+        files=SimpleNamespace(
+            save=lambda: None,
+            check_package_finished=lambda pyfile: None,
+            remember_finished=lambda pyfile: steps.append(("remembered", pyfile)),
+        ),
+    )
+    finished = SimpleNamespace(
+        name="s01e01.mkv",
+        has_plugin=lambda: True,
+        plugin=SimpleNamespace(
+            check_for_same_files=lambda starting: None,
+            preprocessing=lambda thread: None,
+        ),
+        check_if_processed=lambda: None,
+        finish_if_done=lambda: None,
+    )
+    thread.put(finished)
+    thread.queue.put("quit")
+
+    thread.run()
+
+    assert steps == ["addons", ("remembered", finished)]
+
+
 def test_new_manager_is_paused_but_not_for_a_full_disk():
     core = SimpleNamespace(_=str, config=SimpleNamespace(get=lambda section, option: 0))
 

@@ -374,6 +374,23 @@ class PluginManager:
 
         return res
 
+    def link_key(self, url, plugin):
+        """
+        what two spellings of one link have in common: the plugin and everything
+        its pattern names in the url, if that includes an ID. Else the url without
+        its scheme, `www.` and last slash.
+        """
+        info, plugin_type = self.find_plugin(plugin)
+        match = info["re"].match(url) if info else None
+        named = match.groupdict() if match else {}
+        if any(value and "ID" in name for name, value in named.items()):
+            parts = [value for value in named.values() if value]
+        else:
+            address = re.match(r"\w+://(?:www\.)?([^/?#]*)(.*)", url, re.I)
+            parts = [address[1].lower() + address[2].rstrip("/") if address else url]
+
+        return " ".join([plugin, *parts])
+
     def find_plugin(self, name, pluginlist=("decrypter", "downloader", "container")):
         for ptype in pluginlist:
             if name in self.plugins[ptype]:
